@@ -133,6 +133,32 @@ body:not(.properties) .props,.source-mode :is(.editor-actions,#body-placeholder)
 #drafts .tree-row:is(:hover,:focus-within) .leaf-more{opacity:1}
 .tree-row.current .leaf{font-weight:600}
 .tree-empty,#posts-section{font-size:12px;color:var(--sub);padding:6px}
+.tree-heading{gap:2px}
+.tree-row.folder .leaf{font-weight:550}
+.tree-row.folder .leaf>svg{color:var(--tone);opacity:1}
+.tree-row.dragging{opacity:.42}
+.tree-row[data-drop=inside],#tree-root[data-drop=inside]{color:var(--tone);background:var(--tint);box-shadow:inset 0 0 0 1px var(--tone)}
+.tree-row[data-drop=blocked]{box-shadow:inset 0 0 0 1px var(--orange)}
+.tree-row:is([data-drop=before],[data-drop=after])::after{content:"";position:absolute;inset-inline:4px;height:2px;background:var(--tone);pointer-events:none}
+.tree-row[data-drop=before]::after{top:0}
+.tree-row[data-drop=after]::after{bottom:0}
+.sidebar:has(#tree-root:not([hidden])) .tree-heading{display:none}
+#tree-root{font-size:12px;justify-content:center;border:1px dashed var(--tone);height:28px;flex:none;color:var(--tone)}
+#tree-undo{display:flex;align-items:center;gap:4px;min-width:0;padding:3px 5px 3px 10px;font-size:12px;background:var(--tint);border-radius:6px;color:var(--tone)}
+#tree-undo span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#tree-undo button{font-size:12px;color:inherit;gap:3px}
+.move-options input,.move-options button{width:100%}
+.move-options>div{max-height:45vh;overflow:auto;margin-top:10px}
+.move-options button,.tree-name{display:flex;gap:10px;align-items:center;text-align:left}
+.move-options button{padding:9px;white-space:normal;overflow-wrap:anywhere}
+.move-options svg,.move-options small{flex:none}
+.move-options small{margin-left:auto}
+.tree-name input{min-width:0;flex:1}
+.leaf-menu{max-height:calc(100dvh - 16px);overflow:auto}
+@media(prefers-reduced-motion:no-preference){
+ .tree-row.located{animation:locate 1.2s ease-out}
+ @keyframes locate{from{box-shadow:inset 0 0 0 1px var(--tone);background:var(--tint)}}
+}
 #posts-section button{display:inline-flex}
 #toolbox{border-block:1px solid var(--rule);padding:9px 5px}
 #toolbox button{padding:8px}#toolbox svg{width:18px;height:18px}

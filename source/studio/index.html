@@ -59,6 +59,8 @@ layout: false
   <nav id="filters" aria-label="笔记筛选"></nav>
   <div class="tree-heading">
     <select id="collection" aria-label="按主题筛选"></select>
+    <button id="locate-note" title="定位当前文档" aria-label="定位当前文档"><i data-lucide="locate-fixed"></i></button>
+    <button id="new-folder" title="新建文件夹" aria-label="新建文件夹"><i data-lucide="folder-plus"></i></button>
     <button id="new-child" title="在当前笔记下新建子文档" aria-label="新建子文档"><i data-lucide="plus"></i></button>
     <button id="tree-settings" aria-label="排序和显示" title="排序和显示"><i data-lucide="sliders-horizontal"></i></button>
   </div>
@@ -66,8 +68,10 @@ layout: false
    <select id="order" aria-label="排序"><option value="time">最近更新</option><option value="custom">手动排序</option><option value="title">按标题</option></select>
    <button id="density"></button><button id="fold-tree" title="折叠全部" aria-label="折叠全部"><i data-lucide="list-collapse"></i></button>
   </div>
+  <button id="tree-root" hidden><i data-lucide="corner-left-up"></i>移到顶层</button>
   <nav id="drafts" aria-label="文档树"></nav>
   <div id="posts-section" hidden><span id="posts-message" role="status"></span><button id="refresh-posts">刷新文章</button></div>
+  <div id="tree-undo" hidden><span role="status"></span><button title="撤销移动"><i data-lucide="undo-2"></i>撤销</button><button title="关闭" aria-label="关闭"><i data-lucide="x"></i></button></div>
   <nav id="toolbox" aria-label="笔记工具"></nav>
   <div class="aside-foot">
    <a class="cloud-link" id="login" href="https://sleepym-blog-studio.2036681827.workers.dev/studio/">登录云端同步 ↗</a>
@@ -120,7 +124,7 @@ layout: false
 </nav>
 <div id="drop-hint" class="drop-hint" hidden><span>松手插入图片或 Markdown 文件</span></div>
 <input id="file" type="file" accept=".md,.markdown,.txt" hidden>
-<script src="/vendor/field.js?v=room"></script>
+<script src="/vendor/field.js?v=tree2"></script>
 <script src="/studio/library.js"></script><script src="/studio/desk.js"></script>
 <script src="/studio/blocks.js"></script>
 <script src="/studio/frontmatter.js"></script><script src="/studio/commands.js"></script><script src="/studio/toolbar.js"></script><script src="/studio/editing.js"></script><script id="vditorIconScript" src="/vendor/vditor/dist/js/icons/ant.js"></script><script src="/vendor/vditor/dist/index.min.js"></script><script src="/studio/table-tools.js"></script><script src="/studio/document-tree.js"></script><script src="/studio/studio.js"></script>

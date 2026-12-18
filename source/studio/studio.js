@@ -23,7 +23,8 @@
   let queue = Promise.resolve();
   let prefs = loadPrefs();
   let desk, sourceMode = false;
-  const visibleDrafts = () => drafts.filter(d => !prefs.trash?.includes(d.id));
+  const treeDrafts = () => drafts.filter(d => !prefs.trash?.includes(d.id));
+  const visibleDrafts = () => treeDrafts().filter(d=>!Tree.folder(d));
   let extrasWanted = false;
   // Vditor is pinned to 3.11.2. Keep its DOM and undo state together when
   // switching documents; history stays in memory and is never sent to cloud.
@@ -539,11 +540,11 @@
     none.value = '';
     none.textContent = '无（顶级）';
     select.append(none);
-    for (const draft of visibleDrafts()) {
+    for (const draft of treeDrafts()) {
       if (blocked.has(Tree.id(draft))) continue;
       const option = document.createElement('option');
       option.value = Tree.id(draft);
-      option.textContent = draft.title || '无标题文章';
+      option.textContent = (Tree.folder(draft)?'文件夹 · ':'')+(draft.title || '无标题文章');
       select.append(option);
     }
     const current = Tree.parent(active);
@@ -589,7 +590,7 @@
   }
 
   function openDraft(draft) {
-    if (busy || !ready) return;
+    if (busy || !ready || Tree.folder(draft)) return;
     if (innerWidth <= 960) closeSidebar();
     if (draft === active) { desk?.track(active); desk?.render(); return; }
     leaveDraft();
@@ -1859,11 +1860,8 @@
       $('title').select();
     };
     $('parent-doc').onchange = () => {
-      if (!ready || busy) return;
-      flushEdit();
-      setBody(Tree.stamp(readBody(), Tree.id(active), $('parent-doc').value));
-      changed();
-      toast($('parent-doc').value ? '已设为子文档。' : '已设为顶级文档。');
+      const target=treeDrafts().find(d=>Tree.id(d)===$('parent-doc').value);
+      if (ready && !busy) desk.move(active,target||null);
     };
     $('title').addEventListener('input', () => {
       $('title').value = $('title').value.replace(/[\r\n]+/g,' ');
@@ -2089,6 +2087,18 @@
             api, closeSidebar, imageTarget, insertImageAt, setBody, readBody, persist, normalizeDraft,
             checkpoint:(d,force)=>desk.checkpoint(d,force),
             get source(){return sourceMode;},
+            treeDrafts,
+            createFolder(title,parent){
+              if (busy || !ready) return;
+              flushEdit();
+              const id=crypto.randomUUID();
+              const folder=normalizeDraft({id,title,body:Tree.stamp('',id,parent,true),published:false});
+              markEdited(folder);
+              drafts.unshift(folder);
+              if (!persist()){ drafts.shift();return; }
+              if (me) cloudSave(folder).catch(()=>{});
+              return folder;
+            },
             async updateBodies(edits) {
               if (busy || uploads || bodyComposing) return false;
               flushEdit();
@@ -2099,6 +2109,7 @@
               for (const e of edits) {
                 desk.checkpoint(e.doc,true);
                 e.doc.body=e.after;
+                if (e.title!==undefined) e.doc.title=e.title;
                 markEdited(e.doc);
               }
               if (!persist()) {

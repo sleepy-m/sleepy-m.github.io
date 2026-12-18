@@ -150,15 +150,8 @@ window.StudioDesk = (() => {
       }).catch(()=>ctx.toast('云端收藏暂不可用，已保留本机设置。'));
     }
     function track(d){
-      {
-        let parent=StudioDocumentTree.parent(d);
-        while(parent && folded.has(parent)){
-          folded.delete(parent);
-          const ancestor=ctx.drafts.find(item=>StudioDocumentTree.id(item)===parent);
-          parent=ancestor&&StudioDocumentTree.parent(ancestor);
-        }
-        p.folded=[...folded];
-      }
+      for(const item of ancestors(d))folded.delete(key(item));
+      p.folded=[...folded];
       p.trash=p.trash.filter(id=>id!==d.id);
       p.tabs=p.tabs.filter(id=>byId(id)&&(id===d.id||visible(byId(id))));
       if (!p.tabs.includes(d.id)) p.tabs.push(d.id);
@@ -182,6 +175,7 @@ window.StudioDesk = (() => {
     function recycle(d){
       if (ctx.busy) return;
       const undo=p.trash.includes(d.id);
+      if(!undo && folder(d) && [...all(),...folders()].some(item=>parent(item)===uid(d)))return ctx.toast('请先移出文件夹中的内容');
       if (!undo && d===ctx.active) {
         const other=ctx.visibleDrafts().find(v=>v!==d);
         if (other) ctx.openDraft(other);
@@ -266,25 +260,214 @@ window.StudioDesk = (() => {
       draw();input.focus();
     }
     const lib=StudioLibrary.mount(ctx,{all,open,tool,el,nameOf,key});
+    const Tree=StudioDocumentTree;
+    const folder=Tree.folder;
+    p.postParents ||= {};
+    const folders=()=>ctx.treeDrafts().filter(folder);
+    const uid=d=>d.id?Tree.id(d):key(d);
+    const parent=d=>d.id?Tree.parent(d):p.postParents[key(d)]||null;
+    const snapshotOrder=()=>[...document.querySelectorAll('#drafts .tree-row')].map(row=>row.dataset.key);
+    const undo=$('tree-undo');
+    function ancestors(d){
+      const result=[],seen=new Set([uid(d)]);
+      let id=parent(d);
+      while(id&&!seen.has(id)){
+        const ancestor=ctx.treeDrafts().find(item=>uid(item)===id);
+        if(!ancestor)break;
+        result.push(ancestor);
+        seen.add(id);
+        id=parent(ancestor);
+      }
+      return result;
+    }
+    function reveal(d){
+      filter='all';$('search').value='';$('collection').value='';
+      for(const ancestor of ancestors(d))folded.delete(key(ancestor));
+      p.folded=[...folded];ctx.savePrefs();render();
+      const row=[...$('drafts').querySelectorAll('.tree-row')].find(row=>row.dataset.key===key(d));
+      if(!row)return;
+      const tree=$('drafts'),r=row.getBoundingClientRect(),t=tree.getBoundingClientRect();
+      if(r.top<t.top||r.bottom>t.bottom)tree.scrollTop+=r.top-t.top-(t.height-r.height)/2;
+      row.classList.add('located');
+    }
+    async function move(d,target,side='inside',restore=null){
+      if(ctx.busy)return;
+      ctx.flushEdit();
+      const items=ctx.treeDrafts();
+      if((d.id&&!items.includes(d))||(target?.id&&!items.includes(target)))return ctx.toast('文档树已变化，请重新选择。');
+      const next=Tree.destination(d,target&&!target.id?{id:key(target),body:Tree.stamp('',key(target),parent(target))}:target,side,items);
+      if(next===undefined)return ctx.toast('不能移入自己或自己的子目录');
+      const prev=parent(d),id=key(d);
+      if(prev===next && side==='inside'&&!restore)return ctx.toast('已在此位置');
+      const dest=items.find(v=>uid(v)===next);
+      if(next&&!dest)return ctx.toast('目标目录不存在');
+      if(d.conflict || dest?.conflict)return ctx.toast('请先处理草稿版本冲突');
+      const old={parent:prev,order:p.order,manual:p.manual};
+      if(side!=='inside'&&p.pins.includes(id)!==p.pins.includes(key(target)))return ctx.toast('置顶笔记和普通笔记分别排序');
+      const order=snapshotOrder();
+      if(prev!==next){
+        if(d.id){
+          const edits=[{doc:d,before:d.body,after:Tree.stamp(d.body,uid(d),next)}];
+          if(dest&&!Tree.metadata(dest).id)edits.push({doc:dest,before:dest.body,after:Tree.stamp(dest.body,uid(dest),parent(dest))});
+          if(!await ctx.updateBodies(edits))return;
+        }else if(next)p.postParents[id]=next;else delete p.postParents[id];
+      }
+      if(restore){
+        p.order=restore.order;p.manual=restore.manual;
+        undo.hidden=true;
+      }else{
+        if(side!=='inside'||p.order==='custom'){
+          p.order='custom';
+          p.manual=Tree.orderAround(order.concat(p.manual.filter(k=>!order.includes(k))),id,target&&key(target),side);
+        }
+        undo.hidden=false;
+        undo.firstChild.textContent=prev===next?'已调整顺序':'已移至 '+(dest?nameOf(dest):'顶层');
+        undo.querySelector('button').onclick=()=>{
+          const oldParent=ctx.treeDrafts().find(v=>uid(v)===old.parent);
+          if(parent(d)!==next || (old.parent&&!oldParent))return ctx.toast('原位置已变化，无法撤销');
+          move(d,oldParent||null,'inside',old);
+        };
+      }
+      reveal(d);
+    }
+    function moveDialog(d){
+      const wrap=el('div',null,'move-options'),input=el('input'),list=el('div');
+      input.type='search';input.placeholder='搜索文件夹或父文档';input.ariaLabel=input.placeholder;
+      wrap.append(input,list);
+      const box=ctx.dialog('移动到',wrap);
+      const blocked=Tree.descendants(d,ctx.treeDrafts());
+      const choices=ctx.treeDrafts().filter(item=>visible(item)&&!blocked.has(uid(item))).sort((a,b)=>Number(folder(b))-Number(folder(a)));
+      function draw(){
+        list.replaceChildren();
+        for(const item of [null,...choices]){
+          const label=item?[...ancestors(item).reverse(),item].map(nameOf).join(' / '):'顶层';
+          if(item&&!label.toLowerCase().includes(input.value.trim().toLowerCase()))continue;
+          const b=tool(!item?'folder-tree':folder(item)?'folder':'file-text',label,()=>{box.close();move(d,item);},label);
+          b.disabled=(item?uid(item):null)===parent(d);
+          if(b.disabled)b.append(el('small','当前位置'));
+          list.append(b);
+        }
+        Field.icons();
+      }
+      input.oninput=draw;draw();input.focus();
+    }
+    function nameDialog(d,container=null){
+      if(ctx.busy)return;
+      ctx.flushEdit();
+      const form=el('div',null,'tree-name'),input=el('input'),apply=el('button',d?'保存':'创建','primary');
+      input.placeholder=d?'新名称':'文件夹名称';input.ariaLabel=input.placeholder;input.maxLength=200;
+      input.value=d?.title||'';
+      form.append(input,apply);
+      const box=ctx.dialog(d?'重命名':'新建文件夹',form);
+      input.focus();input.select();
+      input.oninput=()=>input.setCustomValidity('');
+      input.onkeydown=e=>{if(e.key==='Enter'&&!e.isComposing)apply.click();};
+      apply.onclick=async()=>{
+        const title=input.value.trim(),pid=d?parent(d):container?uid(container):null;
+        if(!title||ctx.treeDrafts().some(v=>v!==d&&parent(v)===pid&&v.title===title)){
+          input.setCustomValidity(title?'同一目录下已有此名称':'请填写名称');input.reportValidity();return;
+        }
+        if(ctx.busy)return;
+        if(d){
+          if(!await ctx.updateBodies([{doc:d,before:d.body,after:d.body,title}]))return;
+        }else d=ctx.createFolder(title,pid);
+        if(!d)return;
+        box.close();reveal(d);
+      };
+    }
+    function copyNote(d){
+      ctx.flushEdit();
+      const titles=new Set(ctx.drafts.map(v=>v.title)),base=nameOf(d).slice(0,180)+' 副本';
+      let title=base;
+      for(let n=2;titles.has(title);n++)title=base+' '+n;
+      const copy=ctx.createDraft({title,body:Tree.stamp(Tree.content(d.body),crypto.randomUUID(),parent(d)),tags:[...d.tags],categories:[...d.categories],published:false});
+      if(copy)reveal(copy);
+    }
+    function newIn(d){
+      const note=ctx.createDraft({title:'未命名笔记',body:Tree.stamp('',crypto.randomUUID(),uid(d))});
+      if(note){reveal(note);if(innerWidth<=960)ctx.closeSidebar();}
+    }
+    let hoverTimer,highlight;
+    function clearDrop(){
+      clearTimeout(hoverTimer);
+      highlight?.removeAttribute('data-drop');highlight=null;
+    }
+    function finishDrag(){
+      clearDrop();drag=null;$('tree-root').hidden=true;
+      $('drafts').querySelector('.dragging')?.classList.remove('dragging');
+    }
+    function bindDrag(row,d,group,toggle){
+      row.draggable=true;
+      row.ondragstart=e=>{
+        if(ctx.busy){e.preventDefault();return;}
+        dismiss();drag=d;row.classList.add('dragging');
+        e.dataTransfer.effectAllowed='move';e.dataTransfer.setData('application/x-studio-note',key(d));
+        $('tree-root').hidden=false;
+      };
+      row.ondragend=finishDrag;
+      function zone(e){
+        const rect=row.getBoundingClientRect(),y=(e.clientY-rect.top)/rect.height;
+        if(!d.id)return y<.5?'before':'after';
+        return y<.24?'before':y>.76?'after':'inside';
+      }
+      row.ondragover=e=>{
+        if(!drag)return;
+        e.preventDefault();
+        const tree=$('drafts'),bounds=tree.getBoundingClientRect();
+        if(e.clientY<bounds.top+20)tree.scrollTop-=9;
+        if(e.clientY>bounds.bottom-20)tree.scrollTop+=9;
+        const side=zone(e);
+        if(highlight===row && row.dataset.drop===side)return;
+        clearDrop();highlight=row;
+        const invalid=drag===d || Tree.destination(drag,d,side,ctx.treeDrafts())===undefined;
+        row.dataset.drop=invalid?'blocked':side;
+        e.dataTransfer.dropEffect=invalid?'none':'move';
+        if(!invalid&&side==='inside'&&group.hidden){
+          hoverTimer=setTimeout(()=>{
+            folded.delete(key(d));group.hidden=false;toggle.setAttribute('aria-expanded','true');
+          },550);
+        }
+      };
+      row.ondragleave=e=>{if(highlight===row&&!row.contains(e.relatedTarget))clearDrop();};
+      row.ondrop=e=>{
+        if(!drag)return;
+        e.preventDefault();
+        const source=drag,side=zone(e);
+        finishDrag();
+        if(source!==d)move(source,d,side);
+      };
+    }
     const folded=new Set(p.folded||[]);
     const pop=el('div',null,'leaf-menu');pop.hidden=true;document.body.append(pop);
     function dismiss(){pop.hidden=true;}
     document.addEventListener('pointerdown',e=>{if(!pop.contains(e.target))dismiss();});
     document.addEventListener('keydown',e=>{if(e.key==='Escape')dismiss();});
-    $('drafts').onscroll=dismiss;
+    let menuScroll=0;
+    $('drafts').onscroll=()=>{if(Math.abs($('drafts').scrollTop-menuScroll)>1)dismiss();};
     function menu(d,btn){
+      menuScroll=$('drafts').scrollTop;
       pop.replaceChildren();
       const id=key(d);
       const add=(glyph,title,fn)=>pop.append(tool(glyph,title,()=>{dismiss();fn();},title));
       if(filter==='trash')add('archive-restore','恢复笔记',()=>recycle(d));
       else {
-        add('columns-2','在右侧阅读',()=>lib.reference(d));
-        add('star',p.stars.includes(id)?'取消收藏':'收藏',()=>toggle('stars',id));
-        add('pin',p.pins.includes(id)?'取消置顶':'置顶',()=>toggle('pins',id));
-        if(d.id){
-          add('file-plus-2','新建子文档',()=>{open(d);if(ctx.active===d)$('new-child').click();});
+        add('folder-input','移动到…',()=>moveDialog(d));
+        if(parent(d))add('corner-left-up','移到顶层',()=>move(d,null));
+        if(d.id)add('pen-line','重命名',()=>nameDialog(d));
+        if(folder(d)){
+          add('file-plus-2','新建笔记',()=>newIn(d));
+          add('folder-plus','新建子文件夹',()=>nameDialog(null,d));
           add('trash-2','移至本机回收站',()=>recycle(d));
-        }else add('square-pen','云端编辑',()=>open(d,true));
+        }else{
+          if(d.id)add('copy','创建副本',()=>copyNote(d));
+          add('columns-2','在右侧阅读',()=>lib.reference(d));
+          add('star',p.stars.includes(id)?'取消收藏':'收藏',()=>toggle('stars',id));
+          add('pin',p.pins.includes(id)?'取消置顶':'置顶',()=>toggle('pins',id));
+          if(d.id){
+            add('file-plus-2','新建子文档',()=>{open(d);if(ctx.active===d)$('new-child').click();});
+            add('trash-2','移至本机回收站',()=>recycle(d));
+          }else add('square-pen','云端编辑',()=>open(d,true));
+        }
       }
       pop.hidden=false;Field.icons();
       const r=btn.getBoundingClientRect();
@@ -292,6 +475,7 @@ window.StudioDesk = (() => {
       pop.style.top=Math.max(8,Math.min(innerHeight-pop.offsetHeight-10,r.bottom+3))+'px';
     }
     function render(){
+      if(drag)return;
       tabs();
       const docs=all(),nav=$('filters'),tree=$('drafts'),topic=$('collection');
       const groups=[
@@ -313,6 +497,7 @@ window.StudioDesk = (() => {
       for(const t of new Set(docs.flatMap(topics)))topic.add(new Option(t,t,false,t===prev));
       const q=$('search').value.trim(),bin=filter==='trash';
       const rows=groups.find(g=>g[0]===filter)[3].filter(d=>matches(d,q)&&(!topic.value||topics(d).includes(topic.value)));
+      if(filter==='all'&&!topic.value)rows.push(...folders().filter(d=>matches(d,q)));
       const order=$('order');order.value=p.order||'time';order.disabled=filter==='recent';
       const rank=d=>p.manual.indexOf(key(d))+1||Infinity;
       if(!order.disabled)rows.sort((a,b)=>Number(p.pins.includes(key(b)))-Number(p.pins.includes(key(a)))||
@@ -321,10 +506,12 @@ window.StudioDesk = (() => {
       tree.replaceChildren();
       icon($('density'),p.summary?'list':'list-collapse',p.summary?'紧凑列表':'显示摘要');
       const nested=!q && filter==='all' && !topic.value;
-      const nodes=nested?StudioDocumentTree.forest(rows.map(d=>({id:key(d),body:d.body,item:d}))):rows.map(item=>({doc:{item},children:[]}));
+      const nodes=nested?StudioDocumentTree.forest(rows.map(d=>({id:key(d),body:d.id?d.body:Tree.stamp("",key(d),parent(d)),item:d}))):rows.map(item=>({doc:{item},children:[]}));
       function walk(branch,host){
         for(const {doc,children} of branch){
           const d=doc.item,id=key(d),row=el('div',null,'tree-row'),group=el('div',null,'branch');
+          row.dataset.key=id;
+          row.classList.toggle('folder',folder(d));
           const toggle=tool('chevron-right','展开或收起',()=>{
             if(folded.has(id))folded.delete(id);else folded.add(id);
             p.folded=[...folded];ctx.savePrefs();render();
@@ -332,13 +519,19 @@ window.StudioDesk = (() => {
           toggle.disabled=!children.length;
           group.hidden=folded.has(id);
           toggle.setAttribute('aria-expanded',!group.hidden);toggle.className='twist';
-          const leaf=tool(children.length?(group.hidden?'folder':'folder-open'):published(d)?'globe':'file-text',nameOf(d),()=>{
+          const leaf=tool(children.length||folder(d)?(group.hidden||!children.length?'folder':'folder-open'):published(d)?'globe':'file-text',nameOf(d),()=>{
             if(bin)return recycle(d);
+            if(folder(d)){
+              if(!nested)reveal(d);
+              else if(children.length)toggle.click();
+              else menu(d,extra);
+              return;
+            }
             if(!d.id && d.path)return lib.reference(d);
             open(d);
           },nameOf(d));
           leaf.className='leaf';
-          if(p.summary && intro(d))leaf.lastChild.append(el('small',intro(d)));
+          if(!folder(d)&&p.summary && intro(d))leaf.lastChild.append(el('small',intro(d)));
           const extra=tool(bin?'archive-restore':'ellipsis',bin?'恢复':'笔记操作',()=>bin?recycle(d):menu(d,extra));
           extra.className='leaf-more';
           row.classList.toggle('current',d===ctx.active);
@@ -348,16 +541,9 @@ window.StudioDesk = (() => {
           }
           row.append(extra);
           row.oncontextmenu=e=>{e.preventDefault();menu(d,extra);};
-          row.draggable=!bin&&!order.disabled;
-          row.ondragstart=e=>{drag=id;e.dataTransfer.setData('text/plain',nameOf(d));};
-          row.ondragend=()=>{drag=null;};
-          row.ondragover=e=>{if(drag){e.preventDefault();row.classList.add('drop-line');}};
-          row.ondragleave=()=>row.classList.remove('drop-line');
-          row.ondrop=e=>{
-            if(!drag)return;e.preventDefault();row.classList.remove('drop-line');
-            const ids=rows.map(key),to=ids.indexOf(id);
-            ids.splice(ids.indexOf(drag),1);ids.splice(to,0,drag);
-            p.manual=ids.concat(p.manual.filter(v=>!ids.includes(v)));p.order='custom';ctx.savePrefs();render();
+          if(nested)bindDrag(row,d,group,toggle);
+          row.onkeydown=e=>{
+            if(e.key==='F2'&&d.id&&!bin){e.preventDefault();nameDialog(d);}
           };
           host.append(row);
           if(children.length){host.append(group);walk(children,group);}
@@ -470,11 +656,22 @@ window.StudioDesk = (() => {
         $('insert').after(button);
       }
       if(ctx.cloudHost)document.querySelector('.public-link').href=site;
+      $('new-folder').onclick=()=>nameDialog();
+      $('locate-note').onclick=()=>{ctx.flushEdit();reveal(ctx.active);};
+      undo.lastChild.onclick=()=>{undo.hidden=true;};
+      const root=$('tree-root');
+      root.ondragover=e=>{if(drag){e.preventDefault();clearDrop();root.dataset.drop='inside';highlight=root;}};
+      root.ondragleave=clearDrop;
+      root.ondrop=e=>{
+        if(!drag)return;
+        e.preventDefault();const source=drag;finishDrag();move(source,null);
+      };
+      document.addEventListener('dragend',finishDrag);
       $('density').onclick=()=>{p.summary=!p.summary;ctx.savePrefs();render();};
       $('tree-settings').onclick=()=>{$('tree-options').hidden=!$('tree-options').hidden;};
       $('collection').onchange=render;
       $('fold-tree').onclick=()=>{
-        if(folded.size) folded.clear();else for(const d of all())folded.add(key(d));
+        if(folded.size) folded.clear();else for(const d of [...all(),...folders()])folded.add(key(d));
         p.folded=[...folded];ctx.savePrefs();render();
       };
       lib.start();
@@ -513,7 +710,7 @@ window.StudioDesk = (() => {
         catalog=library;lib.uploads=uploads;render();
       }).catch(()=>ctx.toast('公开文章列表暂不可用'));
     }
-    return {start,render,track,posts,login,syncStars,check:lib.check,checkpoint:history.checkpoint,forget:history.forget};
+    return {start,render,track,move,posts,login,syncStars,check:lib.check,checkpoint:history.checkpoint,forget:history.forget};
   }
   return {mount,tool,el};
 })();
