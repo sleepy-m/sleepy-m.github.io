@@ -57,7 +57,11 @@
  for(const img of document.querySelectorAll('.prose img'))img.onclick=()=>{
   const box=document.createElement('dialog');box.className='zoom';box.append(img.cloneNode());box.onclick=()=>box.close();box.onclose=()=>box.remove();document.body.append(box);box.showModal();
  };
- for(const pre of document.querySelectorAll('.code-wrapper pre')){
+ for(const pre of document.querySelectorAll('.prose pre')){
+  if(!pre.closest('.code-wrapper')){
+   const wrap=document.createElement('div');wrap.className='code-wrapper';
+   pre.before(wrap);wrap.append(pre);
+  }
   const button=document.createElement('button');button.innerHTML='<i data-lucide="copy"></i>';button.title='复制代码';button.ariaLabel='复制代码';
   button.onclick=async()=>{try{await navigator.clipboard.writeText(pre.innerText);button.textContent='已复制'}catch{button.textContent='请手动复制'}setTimeout(()=>{button.innerHTML='<i data-lucide="copy"></i>';Field.icons()},1400)};
   pre.after(button);

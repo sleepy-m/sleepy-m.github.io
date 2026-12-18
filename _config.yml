@@ -45,4 +45,6 @@ markdown:
 highlight:
   enable: true
   line_number: false
+  hljs: true
+  wrap: false
 deploy: {}
