@@ -68,16 +68,25 @@ window.StudioDesk = (() => {
       const d = ctx.active, now = snapshot(d);
       const wrap = el('div',null,'versions'), pick = el('select'), diff = el('pre');
       pick.ariaLabel = '版本时间';
-      const box = ctx.dialog('本机版本历史',wrap);
+      const box = ctx.dialog('版本历史',wrap);
       box.classList.add('history-box');
       const describe = item => {
         const data = JSON.parse(item);
         return [data.title, data.date, data.categories.join(' / '),data.tags.join(' · '),data.published?'可发布':'草稿',data.body].join('\n').replace(/data:image\/[^)]+/g,'[本机图片]');
       };
-      store(d.id).then(rows=>{
+      async function load(){
+        const rows=await store(d.id);
+        if(ctx.me && d.cloud)try{
+          const remote=await ctx.api('/api/history?id='+encodeURIComponent(d.id));
+          for(const r of remote)rows.push({cloud:true,at:Date.parse(r.updated),value:snapshot({...d,...r.payload})});
+          rows.sort((a,b)=>b.at-a.at);
+        }catch{box.firstChild.textContent='版本历史 · 仅本机';}
+        return rows;
+      }
+      load().then(rows=>{
         rows = rows.filter(r=>r.value!==now);
         if (!rows.length) {wrap.textContent='暂无更早版本'; return;}
-        rows.forEach((r,i)=>pick.add(new Option(new Date(r.at).toLocaleString('zh-CN')+' · '+nameOf(JSON.parse(r.value)),i)));
+        rows.forEach((r,i)=>pick.add(new Option((r.cloud?'云端 · ':'本机 · ')+new Date(r.at).toLocaleString('zh-CN')+' · '+nameOf(JSON.parse(r.value)),i)));
         const restore = el('button','恢复此版本','primary');
         restore.onclick = async () => {
           if (ctx.busy || ctx.active!==d || snapshot(d)!==now) return;
@@ -102,9 +111,9 @@ window.StudioDesk = (() => {
 
   function mount(ctx) {
     const p=ctx.prefs, history=versions(ctx), query=new URLSearchParams(location.search);
-    const main=$('desk'), src=$('source-body');
+    const src=$('source-body');
     for (const k of ['trash','stars','pins','tabs','manual','recent']) if (!Array.isArray(p[k])) p[k]=[];
-    let catalog=[], remote=[], filter='all', scroll=0, drag=null;
+    let catalog=[], remote=[], filter='all', drag=null;
     const pub = ctx.cloudHost ? site : '';
     const topics=d=>d.categories || d.topics || [];
     const path=d=>d.source || d.path;
@@ -123,32 +132,35 @@ window.StudioDesk = (() => {
       }
       return docs;
     }
-    function address(desk) {
-      query.delete('edit');query.delete('new');
-      if (desk) query.set('view','desk'); else query.delete('view');
+    function address(){
+      for (const param of ['edit','new','view'])query.delete(param);
       window.history.replaceState(null,'',location.pathname+(query.size?'?'+query:''));
     }
-    function write(){
-      if (!main.hidden) {
-        main.hidden=true;
-        document.body.classList.remove('at-desk');
-        window.scrollTo(0,scroll);
-        address(false);
-      }
-    }
-    function show(){
-      if (ctx.busy) return;
-      ctx.leaveDraft();
-      scroll=window.scrollY;
-      main.hidden=false;
-      document.body.classList.add('at-desk');
-      window.scrollTo(0,0);
-      address(true);
-      render();
+    let starsQueue=Promise.resolve(),starChange=0;
+    function syncStars(id){
+      if(!ctx.me)return;
+      const enabled=p.stars.includes(id),current=++starChange;
+      starsQueue=starsQueue.then(async()=>{
+        let data=id?await ctx.api('/api/stars','PUT',{id,enabled}):await ctx.api('/api/stars');
+        if(!id&&!p.starsMigrated){
+          for(const old of p.stars)if(!data.stars.includes(old))data=await ctx.api('/api/stars','PUT',{id:old,enabled:true});
+          p.starsMigrated=true;
+        }
+        if(current===starChange){p.stars=data.stars;ctx.savePrefs();render();}
+      }).catch(()=>ctx.toast('云端收藏暂不可用，已保留本机设置。'));
     }
     function track(d){
+      {
+        let parent=StudioDocumentTree.parent(d);
+        while(parent && folded.has(parent)){
+          folded.delete(parent);
+          const ancestor=ctx.drafts.find(item=>StudioDocumentTree.id(item)===parent);
+          parent=ancestor&&StudioDocumentTree.parent(ancestor);
+        }
+        p.folded=[...folded];
+      }
       p.trash=p.trash.filter(id=>id!==d.id);
-      p.tabs=p.tabs.filter(id=>byId(id));
+      p.tabs=p.tabs.filter(id=>byId(id)&&(id===d.id||visible(byId(id))));
       if (!p.tabs.includes(d.id)) p.tabs.push(d.id);
       p.recent=[d.id,...p.recent.filter(id=>id!==d.id)].slice(0,30);
       ctx.savePrefs();
@@ -156,7 +168,7 @@ window.StudioDesk = (() => {
     function open(d,edit=false) {
       if (ctx.busy) return;
       if (d.id) return ctx.openDraft(d);
-      if (!edit && d.path) {location.assign(pub+'/'+d.path);return;}
+      if (!edit && d.path) return lib.reference(d);
       const item=remote.find(item=>item.source===d.source);
       if (ctx.me && item) return ctx.openPost({path:item.source},$('quick'));
       location.assign(cloud+'?edit='+encodeURIComponent(d.source));
@@ -164,6 +176,7 @@ window.StudioDesk = (() => {
     function toggle(field,id){
       p[field]=p[field].includes(id)?p[field].filter(v=>v!==id):[...p[field],id];
       ctx.savePrefs();
+      if(field==='stars')syncStars(id);
       render();
     }
     function recycle(d){
@@ -173,7 +186,7 @@ window.StudioDesk = (() => {
         const other=ctx.visibleDrafts().find(v=>v!==d);
         if (other) ctx.openDraft(other);
         else ctx.createDraft({silent:true});
-        show();
+
       }
       if (!undo) p.tabs=p.tabs.filter(id=>id!==d.id);
       toggle('trash',d.id);
@@ -192,7 +205,7 @@ window.StudioDesk = (() => {
           p.tabs=p.tabs.filter(v=>v!==id);
           if (d===ctx.active) {
             const next=byId(p.tabs.at(-1));
-            if (next) open(next); else show();
+            if (next) open(next); else {track(d);$('search').focus();}
           }
           ctx.savePrefs();render();
         }));
@@ -205,7 +218,7 @@ window.StudioDesk = (() => {
         bar.scrollLeft=current.offsetLeft;
     }
     function matches(d,term){
-      return !term || [nameOf(d),...topics(d),...(d.tags||[]),d.desc,d.body].join('\n').toLowerCase().includes(term.toLowerCase());
+      return !term || [nameOf(d),...topics(d),...(d.tags||[]),d.desc,d.text,d.body].join('\n').toLowerCase().includes(term.toLowerCase());
     }
     function picker(insert=false){
       if (ctx.busy) return;
@@ -252,10 +265,35 @@ window.StudioDesk = (() => {
       };
       draw();input.focus();
     }
+    const lib=StudioLibrary.mount(ctx,{all,open,tool,el,nameOf,key});
+    const folded=new Set(p.folded||[]);
+    const pop=el('div',null,'leaf-menu');pop.hidden=true;document.body.append(pop);
+    function dismiss(){pop.hidden=true;}
+    document.addEventListener('pointerdown',e=>{if(!pop.contains(e.target))dismiss();});
+    document.addEventListener('keydown',e=>{if(e.key==='Escape')dismiss();});
+    $('drafts').onscroll=dismiss;
+    function menu(d,btn){
+      pop.replaceChildren();
+      const id=key(d);
+      const add=(glyph,title,fn)=>pop.append(tool(glyph,title,()=>{dismiss();fn();},title));
+      if(filter==='trash')add('archive-restore','恢复笔记',()=>recycle(d));
+      else {
+        add('columns-2','在右侧阅读',()=>lib.reference(d));
+        add('star',p.stars.includes(id)?'取消收藏':'收藏',()=>toggle('stars',id));
+        add('pin',p.pins.includes(id)?'取消置顶':'置顶',()=>toggle('pins',id));
+        if(d.id){
+          add('file-plus-2','新建子文档',()=>{open(d);if(ctx.active===d)$('new-child').click();});
+          add('trash-2','移至本机回收站',()=>recycle(d));
+        }else add('square-pen','云端编辑',()=>open(d,true));
+      }
+      pop.hidden=false;Field.icons();
+      const r=btn.getBoundingClientRect();
+      pop.style.left=Math.max(8,Math.min(innerWidth-pop.offsetWidth-10,r.right-24))+'px';
+      pop.style.top=Math.max(8,Math.min(innerHeight-pop.offsetHeight-10,r.bottom+3))+'px';
+    }
     function render(){
       tabs();
-      if (main.hidden) {Field.icons();return;}
-      const docs=all(), nav=$('filters'), shelf=$('shelf'), recent=$('recent');
+      const docs=all(),nav=$('filters'),tree=$('drafts'),topic=$('collection');
       const groups=[
         ['all','files','全部笔记',docs],
         ['recent','clock','最近打开',p.recent.map(byId).filter(d=>d&&visible(d))],
@@ -264,78 +302,70 @@ window.StudioDesk = (() => {
         ['published','globe','已发布',docs.filter(published)],
         ['trash','trash-2','回收站',ctx.drafts.filter(d=>p.trash.includes(d.id))]
       ];
-      for (const topic of new Set(docs.flatMap(topics))) groups.push(['topic:'+topic,'folder',topic,docs.filter(d=>topics(d).includes(topic))]);
-      if (!groups.some(g=>g[0]===filter)) filter='all';
       nav.replaceChildren();
-      for (const [id,symbol,title,rows] of groups) {
-        if (id===groups[6]?.[0]) nav.append(el('h3','主题'));
-        const b=tool(symbol,title,()=>{filter=id;$('find-doc').value='';render();},title);
-        b.append(el('small',String(rows.length)));
-        if (filter===id) b.className='current';
-        nav.append(b);
+      for(const [id,glyph,title,items] of groups){
+        const button=tool(glyph,title,()=>{filter=id;$('search').value='';topic.value='';render();},title);
+        button.setAttribute('aria-pressed',id===filter);
+        button.append(el('small',String(items.length)));nav.append(button);
       }
-      const account=$('desk-account');
-      const link=el('a',ctx.me?'退出登录':$('login').textContent);
-      link.href=$('login').href;
-      if (ctx.me) link.onclick=e=>{e.preventDefault();$('logout').click();};
-      account.replaceChildren(el('small',ctx.me?ctx.me.login:'本机工作台'),link);
-      const current=groups.find(g=>g[0]===filter);
-      $('collection').textContent=current[2];
-      const term=$('find-doc').value.trim();
-      const resume=groups[1][3][0];
-      recent.hidden=filter!=='all'||!!term;
-      recent.replaceChildren();
-      if (resume) {
-        recent.append(el('small','继续写作'),el('h2',nameOf(resume)),tool('arrow-right','继续写作',()=>open(resume)));
-        recent.onclick=()=>open(resume);
-      } else {
-        recent.append(el('small','Sleepy. 手记'),el('h2','写下第一篇笔记'),tool('square-pen','开始写作',()=>ctx.openDraft(ctx.active)));
-        recent.onclick=()=>ctx.openDraft(ctx.active);
-      }
-      recent.lastChild.onclick=null;
-      const rows=current[3].filter(d=>matches(d,term));
+      const prev=topic.value;
+      topic.replaceChildren(new Option('文档树',''));
+      for(const t of new Set(docs.flatMap(topics)))topic.add(new Option(t,t,false,t===prev));
+      const q=$('search').value.trim(),bin=filter==='trash';
+      const rows=groups.find(g=>g[0]===filter)[3].filter(d=>matches(d,q)&&(!topic.value||topics(d).includes(topic.value)));
       const order=$('order');order.value=p.order||'time';order.disabled=filter==='recent';
       const rank=d=>p.manual.indexOf(key(d))+1||Infinity;
-      if (!order.disabled) rows.sort((a,b)=>Number(p.pins.includes(key(b)))-Number(p.pins.includes(key(a)))||
+      if(!order.disabled)rows.sort((a,b)=>Number(p.pins.includes(key(b)))-Number(p.pins.includes(key(a)))||
         (order.value==='title'?nameOf(a).localeCompare(nameOf(b),'zh'):order.value==='custom'?rank(a)-rank(b):edited(b).localeCompare(edited(a))));
-      shelf.replaceChildren();shelf.classList.toggle('dense',!!p.dense);
-      icon($('density'),p.dense?'list-collapse':'list',p.dense?'显示摘要':'紧凑列表');
-      if (!rows.length) shelf.append(el('p',term?'没有匹配的笔记':'这里暂时没有笔记','desk-empty'));
-      for (const d of rows) {
-        const row=el('div',null,'note-row'), id=key(d);
-        const inBin=filter==='trash', pin=p.pins.includes(id), star=p.stars.includes(id);
-        const title=el('button',null,'row-title');
-        title.append(el('strong',nameOf(d)),el('small',[published(d)?'已发布':d.cloud?'云端草稿':'本机草稿',...topics(d),edited(d).slice(0,10)].filter(Boolean).join(' · ')));
-        if (!p.dense && intro(d)) title.append(el('span',intro(d)));
-        title.onclick=()=>inBin?recycle(d):open(d);
-        if (!inBin && !order.disabled) {
-          const grip=tool('grip-vertical','拖动排序',()=>{});
-          grip.draggable=true;
-          grip.ondragstart=e=>{drag=id;e.dataTransfer.setData('text/plain',id);};
-          grip.ondragend=()=>{drag=null;};
-          row.ondragover=e=>{if (drag) e.preventDefault();};
+      const top=tree.scrollTop;
+      tree.replaceChildren();
+      icon($('density'),p.summary?'list':'list-collapse',p.summary?'紧凑列表':'显示摘要');
+      const nested=!q && filter==='all' && !topic.value;
+      const nodes=nested?StudioDocumentTree.forest(rows.map(d=>({id:key(d),body:d.body,item:d}))):rows.map(item=>({doc:{item},children:[]}));
+      function walk(branch,host){
+        for(const {doc,children} of branch){
+          const d=doc.item,id=key(d),row=el('div',null,'tree-row'),group=el('div',null,'branch');
+          const toggle=tool('chevron-right','展开或收起',()=>{
+            if(folded.has(id))folded.delete(id);else folded.add(id);
+            p.folded=[...folded];ctx.savePrefs();render();
+          });
+          toggle.disabled=!children.length;
+          group.hidden=folded.has(id);
+          toggle.setAttribute('aria-expanded',!group.hidden);toggle.className='twist';
+          const leaf=tool(children.length?(group.hidden?'folder':'folder-open'):published(d)?'globe':'file-text',nameOf(d),()=>{
+            if(bin)return recycle(d);
+            if(!d.id && d.path)return lib.reference(d);
+            open(d);
+          },nameOf(d));
+          leaf.className='leaf';
+          if(p.summary && intro(d))leaf.lastChild.append(el('small',intro(d)));
+          const extra=tool(bin?'archive-restore':'ellipsis',bin?'恢复':'笔记操作',()=>bin?recycle(d):menu(d,extra));
+          extra.className='leaf-more';
+          row.classList.toggle('current',d===ctx.active);
+          row.append(toggle,leaf);
+          if(!bin && (p.pins.includes(id)||p.stars.includes(id))){
+            const mark=el('i');mark.dataset.lucide=p.pins.includes(id)?'pin':'star';row.append(mark);
+          }
+          row.append(extra);
+          row.oncontextmenu=e=>{e.preventDefault();menu(d,extra);};
+          row.draggable=!bin&&!order.disabled;
+          row.ondragstart=e=>{drag=id;e.dataTransfer.setData('text/plain',nameOf(d));};
+          row.ondragend=()=>{drag=null;};
+          row.ondragover=e=>{if(drag){e.preventDefault();row.classList.add('drop-line');}};
+          row.ondragleave=()=>row.classList.remove('drop-line');
           row.ondrop=e=>{
-            if (!drag || drag===id) return;
-            e.preventDefault();
-            const ids=rows.map(key), to=ids.indexOf(id);
+            if(!drag)return;e.preventDefault();row.classList.remove('drop-line');
+            const ids=rows.map(key),to=ids.indexOf(id);
             ids.splice(ids.indexOf(drag),1);ids.splice(to,0,drag);
-            p.manual=ids.concat(p.manual.filter(v=>!ids.includes(v)));
-            p.order='custom';ctx.savePrefs();render();
+            p.manual=ids.concat(p.manual.filter(v=>!ids.includes(v)));p.order='custom';ctx.savePrefs();render();
           };
-          row.append(grip);
+          host.append(row);
+          if(children.length){host.append(group);walk(children,group);}
         }
-        row.append(title);
-        if (inBin) row.append(tool('archive-restore','恢复',()=>recycle(d),'恢复'));
-        else {
-          const starBtn=tool('star',star?'取消收藏':'收藏',()=>toggle('stars',id));
-          const pinBtn=tool('pin',pin?'取消置顶':'置顶',()=>toggle('pins',id));
-          starBtn.classList.toggle('marked',star);pinBtn.classList.toggle('marked',pin);
-          row.append(starBtn,pinBtn);
-          if (d.id) row.append(tool('trash-2','移至本机回收站',()=>recycle(d)));
-          else row.append(tool('square-pen','云端编辑',()=>open(d,true)));
-        }
-        shelf.append(row);
       }
+      walk(nodes,tree);
+      if(!rows.length)tree.append(el('p',q?'未找到匹配的笔记':'暂无笔记','tree-empty'));
+      tree.scrollTop=top;
       Field.icons();
     }
     function links(preview=false){
@@ -429,7 +459,7 @@ window.StudioDesk = (() => {
         document.querySelector('.wordmark').href=site;
         $('login').href='/auth/login';
       }
-      else $('login').href=cloud+'?view=desk';
+      else $('login').href=cloud;
       icon($('toggle-sidebar'),'panel-left','文档树');
       icon($('more'),'ellipsis','更多操作');
       icon($('insert'),'plus','插入内容');
@@ -439,11 +469,15 @@ window.StudioDesk = (() => {
         button.onmousedown=e=>e.preventDefault();
         $('insert').after(button);
       }
-      $('go-desk').onclick=show;
-      $('resume').onclick=()=>open(ctx.active);
-      $('compose').onclick=()=>ctx.createDraft();
-      $('density').onclick=()=>{p.dense=!p.dense;ctx.savePrefs();render();};
-      $('find-doc').oninput=render;
+      if(ctx.cloudHost)document.querySelector('.public-link').href=site;
+      $('density').onclick=()=>{p.summary=!p.summary;ctx.savePrefs();render();};
+      $('tree-settings').onclick=()=>{$('tree-options').hidden=!$('tree-options').hidden;};
+      $('collection').onchange=render;
+      $('fold-tree').onclick=()=>{
+        if(folded.size) folded.clear();else for(const d of all())folded.add(key(d));
+        p.folded=[...folded];ctx.savePrefs();render();
+      };
+      lib.start();
       $('order').onchange=e=>{p.order=e.target.value;ctx.savePrefs();render();};
       $('quick').onclick=()=>picker();
       document.addEventListener('keydown',e=>{
@@ -474,10 +508,12 @@ window.StudioDesk = (() => {
         if (visible(ctx.active)) ctx.createDraft();
         else $('title').focus();
         address(false);
-      } else if (query.get('view')==='desk') show();
-      fetch('/studio/catalog.json').then(r=>r.json()).then(items=>{catalog=items;render();}).catch(()=>ctx.toast('公开文章列表暂不可用'));
+      } else if (query.has('view'))address();
+      fetch('/studio/library.json').then(r=>r.json()).then(({library,uploads})=>{
+        catalog=library;lib.uploads=uploads;render();
+      }).catch(()=>ctx.toast('公开文章列表暂不可用'));
     }
-    return {start,write,render,track,posts,login,checkpoint:history.checkpoint,forget:history.forget};
+    return {start,render,track,posts,login,syncStars,check:lib.check,checkpoint:history.checkpoint,forget:history.forget};
   }
   return {mount,tool,el};
 })();

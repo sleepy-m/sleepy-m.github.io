@@ -53,6 +53,18 @@ test('OAuth, owner check, CSRF and optimistic draft revisions',async()=>{
   const saved=await worker.fetch(request({draft,revision:0}),env,context());assert.equal(saved.status,200);assert.equal((await saved.json()).revision,1);
   assert.equal((await worker.fetch(request({draft:{...draft,body:'overwrite'},revision:0}),env,context())).status,409);
   assert.equal((await worker.fetch(request({draft:{...draft,body:'new'},revision:1}),env,context())).status,200);
+  const read=async path=>(await worker.fetch(new Request(origin+path,{headers:{Cookie:sessionCookie}}),env,context())).json();
+  const history=await read('/api/history?id='+id);
+  assert.equal(history.length,1);
+  assert.equal(history[0].payload.body,draft.body);
+  assert.equal(history[0].revision,1);
+  const star=(enabled,token)=>worker.fetch(new Request(origin+'/api/stars',{method:'PUT',headers:{
+    Cookie:sessionCookie,Origin:origin,'X-CSRF-Token':token,'Content-Type':'application/json'
+  },body:JSON.stringify({id,enabled})}),env,context());
+  assert.equal((await star(true,'wrong')).status,403);
+  assert.equal((await star(true,me.csrf)).status,200);
+  assert.deepEqual((await read('/api/stars')).stars,[id]);
+  assert.deepEqual((await (await star(false,me.csrf)).json()).stars,[]);
   const list=await (await worker.fetch(new Request(origin+'/api/drafts',{headers:{Cookie:sessionCookie}}),env,context())).json();assert.equal(list[0].body,'new');assert.equal(list[0].revision,2);
   gitMock=true;const publishRequest=revision=>new Request(origin+'/api/publish',{method:'POST',headers:{Cookie:sessionCookie,'Content-Type':'application/json',Origin:origin,'X-CSRF-Token':me.csrf},body:JSON.stringify({id,revision})});
   const published=await worker.fetch(publishRequest(2),env,context());assert.equal(published.status,200);const publication=await published.json();assert.equal(publication.revision,3);assert.equal(publication.commit,'e'.repeat(40));assert.match(publication.path,/^source\/_posts\/[a-f0-9-]+\.md$/);assert.equal(gitWrites.filter(w=>w.path.endsWith('/refs/heads/main')).length,1);assert.match(gitWrites.find(w=>w.path.endsWith('/blobs')).body.content,/published: true/);

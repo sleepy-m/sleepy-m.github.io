@@ -21,10 +21,19 @@ async function seal(text,env){const iv=crypto.getRandomValues(new Uint8Array(12)
 async function unseal(text,env){const [iv,data]=text.split('.');return dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(iv)},await aesKey(env),unb64(data)));}
 async function digest(text){return b64(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(text))));}
 const schema=[
+ 'CREATE TABLE IF NOT EXISTS stars (id TEXT PRIMARY KEY)',
+ 'CREATE TABLE IF NOT EXISTS versions (id TEXT, revision INTEGER, payload TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(id, revision))',
  'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, token TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, browser TEXT NOT NULL, verifier TEXT NOT NULL, expires INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL, updated TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0, lock_expires INTEGER NOT NULL DEFAULT 0, lock_id TEXT NOT NULL DEFAULT \'\')'
 ];
+schema.push(`CREATE TRIGGER IF NOT EXISTS save_previous_draft AFTER UPDATE OF revision ON drafts
+ WHEN NEW.revision>OLD.revision AND OLD.payload<>NEW.payload
+ BEGIN
+  INSERT OR IGNORE INTO versions VALUES (OLD.id,OLD.revision,OLD.payload,OLD.updated);
+  DELETE FROM versions WHERE id=OLD.id AND revision NOT IN
+    (SELECT revision FROM versions WHERE id=OLD.id ORDER BY revision DESC LIMIT 12);
+ END`);
 async function setup(env){await env.DB.batch(schema.map(s=>env.DB.prepare(s)));}
 async function gh(token,path,method='GET',body){const r=await fetch('https://api.github.com'+path,{method,headers:{'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10','User-Agent':'sleepym-blog-studio','Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok){if(r.status===401)fail(401,'GitHub 登录已过期，请重新登录。');if(r.status===409||r.status===422)fail(409,'仓库已发生变化，请重新读取文章后核对修改。');fail(r.status===403?403:502,'GitHub 请求未完成（'+r.status+'），草稿已保留，请稍后重试。');}return r.status===204?null:r.json();}
 async function session(req,env){const id=cookies(req)[cookieName];if(!id)fail(401,'请先使用 GitHub 登录。');const row=await env.DB.prepare('SELECT * FROM sessions WHERE id=? AND expires>?').bind(id,now()).first();if(!row)fail(401,'登录已过期，请重新登录。');let token;try{token=await unseal(row.token,env);}catch{fail(401,'登录会话失效，请重新登录。');}const user=await gh(token,'/user');if(user.id!==USER_ID)fail(403,'只有博客拥有者可以访问。');return {...row,token,user};}
@@ -47,6 +56,22 @@ async function publish(d,s,env){
 }
 async function api(req,env,url){
  const s=await session(req,env);if(req.method!=='GET')csrf(req,s);
+ if(url.pathname==='/api/history'&&req.method==='GET'){
+  const id=url.searchParams.get('id');idCheck(id);
+  const rows=await env.DB.prepare('SELECT revision,payload,updated FROM versions WHERE id=? ORDER BY revision DESC LIMIT 12').bind(id).all();
+  return json(rows.results.map(row=>({...row,payload:JSON.parse(row.payload)})));
+ }
+ if(url.pathname==='/api/stars'&&['GET','PUT'].includes(req.method)){
+  if(req.method==='PUT'){
+   const {id,enabled}=await readJson(req,4096);
+   if(typeof id!=='string'||typeof enabled!=='boolean')fail(400,'收藏信息无效');
+   if(id.startsWith('source/'))postPath(id);else idCheck(id);
+   const sql=enabled?'INSERT OR IGNORE INTO stars (id) VALUES (?)':'DELETE FROM stars WHERE id=?';
+   await env.DB.prepare(sql).bind(id).run();
+  }
+  const rows=await env.DB.prepare('SELECT id FROM stars').all();
+  return json({stars:rows.results.map(r=>r.id)});
+ }
  if(url.pathname==='/api/me'&&req.method==='GET')return json({login:s.user.login,csrf:s.csrf,expires:s.expires});
  if(url.pathname==='/api/logout'&&req.method==='POST'){await env.DB.prepare('DELETE FROM sessions WHERE id=?').bind(s.id).run();return new Response('{}',{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':cookie(cookieName,'',0)}});}
  if(url.pathname==='/api/drafts'&&req.method==='GET'){const result=await env.DB.prepare('SELECT id,payload,revision,updated,locked FROM drafts ORDER BY updated DESC LIMIT 200').all();return json(result.results.map(r=>({...JSON.parse(r.payload),revision:r.revision,updated:r.updated,publishing:!!r.locked})));}

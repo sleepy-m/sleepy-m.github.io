@@ -1,6 +1,8 @@
 'use strict';
 const {kind, unique, formatImages, references} = require('../lib/notes');
 const {buildSync} = require('esbuild');
+const {readdirSync}=require('node:fs');
+const {join}=require('node:path');
 const helpers = hexo.extend.helper;
 const date = new Intl.DateTimeFormat('sv-SE', {timeZone:hexo.config.timezone});
 const clean = html => String(html || '').replace(/<!--[\s\S]*?-->|<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
@@ -30,8 +32,13 @@ hexo.extend.generator.register('field-assets',function(locals){
     });
     articles.set(post.path,content);
   }
+  const library=catalog.map((note,i)=>({...note,html:articles.get(note.path),text:clean(posts[i].content)}));
+  const uploads=readdirSync(join(hexo.source_dir,'uploads'),{recursive:true,withFileTypes:true})
+    .filter(file=>file.isFile() && /\.(png|jpe?g|webp|gif)$/i.test(file.name))
+    .map(file=>'/uploads/'+join(file.parentPath,file.name).slice(join(hexo.source_dir,'uploads').length+1).split(/[\\/]/).map(encodeURIComponent).join('/'));
   const bundle=buildSync({entryPoints:['lib/browser.js'],bundle:true,minify:true,write:false,platform:'browser',target:'es2020'});
   return [{path:'vendor/field.js',data:bundle.outputFiles[0].text},
+    {path:'studio/library.json',data:JSON.stringify({library,uploads})},
     {path:'studio/catalog.json',data:JSON.stringify(catalog)},
     {path:'notes.json',data:JSON.stringify(catalog.map((d,i)=>({...d,text:clean(posts[i].content)})))}];
 });

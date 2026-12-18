@@ -1,5 +1,5 @@
 'use strict';
-// The draft model is shared by both editing modes and the desk.
+// The document tree and both editing modes share one draft model.
 (() => {
   const $ = id => document.getElementById(id);
   const cloudHost = location.hostname === 'sleepym-blog-studio.2036681827.workers.dev';
@@ -523,68 +523,12 @@
 
   // ---------------------------------------------------------------- the sidebar
   function renderList() {
-    const buttons = new Map();
-    for (const draft of drafts) {
-      const button = document.createElement('button');
-      button.className = draft === active ? 'active' : '';
-      button.dataset.search = (draft.title + ' ' + draft.tags.join(' ')).trim();
-      const name = document.createElement('span');
-      name.className = 'doc-name';
-      name.textContent = (draft.cloud ? '☁ ' : '') + (draft.title || '无标题文章') + (draft.unsynced ? ' ·' : '');
-      const sub = document.createElement('small');
-      sub.className = 'doc-sub';
-      sub.textContent = docSubtitle(draft);
-      button.append(name, sub);
-      button.onclick = () => openDraft(draft);
-      buttons.set(draft, button);
-    }
-    Tree.render($('drafts'), visibleDrafts(), buttons);
-    desk?.render();
     fillParents();
-    filterArticles();
+    desk?.render();
   }
   function renderListSoon() {
     clearTimeout(listTimer);
     listTimer = setTimeout(renderList, 260);
-  }
-  function filterArticles() {
-    const query = $('search').value.trim().toLocaleLowerCase();
-    const results = $('results');
-    results.replaceChildren();
-    results.hidden = !query;
-    $('drafts-section').hidden = !!query;
-    if (!query) {
-      Tree.filter($('drafts'), '');
-      return;
-    }
-    Tree.filter($('drafts'), query);
-    const hits = visibleDrafts().filter(draft => (draft.title + '\n' + draft.tags.join(' ') + '\n' + draft.categories.join(' ') + '\n' + draft.body).toLocaleLowerCase().includes(query)).slice(0, 30);
-    if (!hits.length) {
-      const empty = document.createElement('p');
-      empty.className = 'results-empty';
-      empty.textContent = '没有找到匹配的文章';
-      results.append(empty);
-      return;
-    }
-    for (const draft of hits) {
-      const button = document.createElement('button');
-      button.className = 'result';
-      const name = document.createElement('span');
-      name.className = 'doc-name';
-      name.textContent = draft.title || '无标题文章';
-      const snippet = document.createElement('small');
-      snippet.className = 'doc-sub';
-      snippet.textContent = excerpt(draft, query);
-      button.append(name, snippet);
-      button.onclick = () => openDraft(draft);
-      results.append(button);
-    }
-  }
-  function excerpt(draft, query) {
-    const at = draft.body.toLocaleLowerCase().indexOf(query);
-    if (at < 0) return docSubtitle(draft);
-    const start = Math.max(0, at - 16);
-    return (start > 0 ? '…' : '') + draft.body.slice(start, at + query.length + 32).replace(/\s+/g, ' ').replace(/[#>*`|]/g, '') + '…';
   }
   function fillParents() {
     const select = $('parent-doc');
@@ -646,7 +590,6 @@
 
   function openDraft(draft) {
     if (busy || !ready) return;
-    desk?.write();
     if (innerWidth <= 960) closeSidebar();
     if (draft === active) { desk?.track(active); desk?.render(); return; }
     leaveDraft();
@@ -657,7 +600,6 @@
 
   function createDraft({title = '', body = '', date = '', categories = [], tags = [], published = true, entries = [], silent = false} = {}) {
     if (!ready || busy) return null;
-    desk?.write();
     leaveDraft();
     const draft = normalizeDraft({
       id: crypto.randomUUID(), title, body, date: date || today(),
@@ -742,22 +684,7 @@
     try {
       const items = await api('/api/posts');
       desk?.posts(items);
-      $('posts').replaceChildren();
-      $('posts-message').textContent = items.length ? '点开即可编辑，改完点“更新”。' : '仓库里还没有文章。';
-      for (const item of items) {
-        const button = document.createElement('button');
-        const cached = drafts.find(draft => draft.path === item.path);
-        const name = document.createElement('span');
-        name.className = 'doc-name';
-        name.textContent = cached?.title || item.name.replace(/\.md$/i, '').replace(/^\d{4}-?\d{2}-?\d{2}[-_]?/, '').replace(/[-_]+/g, ' ').trim() || item.name;
-        const file = document.createElement('small');
-        file.className = 'article-file';
-        file.textContent = item.name;
-        button.append(name, file);
-        button.title = item.path;
-        button.onclick = () => openPost(item, button);
-        $('posts').append(button);
-      }
+      $('posts-message').textContent = items.length+' 篇仓库文章';
     } catch (error) {
       $('posts-message').textContent = '读取失败：' + error.message + '，点“刷新”重试。';
       throw error;
@@ -777,8 +704,7 @@
         draft = normalizeDraft({...loaded, cloud: true});
         drafts.unshift(draft);
       }
-      desk?.write();
-      applyDraft(draft);
+        applyDraft(draft);
       persist();
       status(existing ? '已打开原文章；点“更新”才改动原文。' : '原文章已载入，点“更新”发布修改。');
       if (innerWidth <= 960) closeSidebar();
@@ -838,6 +764,7 @@
       }
     } finally {
       cloudLoading = false;
+      if (me) desk?.syncStars();
       if (me) for (const draft of drafts) {
         if (draft.unsynced && !draft.conflict) cloudSave(draft).catch(() => {});
       }
@@ -850,6 +777,8 @@
     commitTagInputs();
     flushEdit();
     if (!active.title.trim()) { toast('请先填写标题。'); $('title').focus(); return; }
+    const target=active, version=editVersion;
+    if (!await desk.check(true) || target!==active || version!==editVersion || busy) return;
     clearTimeout(syncTimer);
     controls(true);
     setSaveState('saving', '正在发布…');
@@ -1957,25 +1886,29 @@
       extrasWanted = !extrasWanted;
       updatePropsVisibility();
     };
-    $('search').addEventListener('input', filterArticles);
+    $('search').addEventListener('input', () => desk?.render());
     $('search').addEventListener('keydown', event => {
       if (event.isComposing || event.keyCode === 229) return;
-      if (event.key === 'Escape') { $('search').value = ''; filterArticles(); $('search').blur(); }
-      if (event.key === 'Enter') document.querySelector('#results .result, #drafts .doc-tree-line > button')?.click();
+      if (event.key === 'Escape') { $('search').value = ''; desk?.render(); $('search').blur(); }
+      if (event.key === 'Enter') document.querySelector('#drafts .leaf')?.click();
     });
-    closeSidebar();
+    if (innerWidth <= 960 || prefs.hideTree) closeSidebar();
+    else openSidebar();
     setupMenus();
     $('notice-close').onclick = () => { $('notice').hidden = true; prefs.notice = false; savePrefs(); };
-    $('toggle-sidebar').onclick = () => { if (document.body.classList.contains('sidebar-hidden')) openSidebar(); else closeSidebar(); };
+    $('toggle-sidebar').onclick = () => { if (document.body.classList.contains('sidebar-hidden')) openSidebar(); else closeSidebar(); prefs.hideTree=document.body.classList.contains('sidebar-hidden');savePrefs(); };
     $('close-sidebar').onclick = () => closeSidebar();
     document.addEventListener('click', event => {
       if (innerWidth > 960) return;
-      if (!event.target.closest?.('aside .doc-tree-line > button, aside #posts button, aside .result, aside #new')) return;
+      if (!event.target.closest?.('aside .leaf, aside #new')) return;
       closeSidebar();
     });
-    // Resizing across the phone breakpoint must also settle the drawer state.
+    // Restore the desktop preference after leaving the phone layout.
+    let compact=innerWidth<=960;
     window.addEventListener('resize', () => {
-      if (innerWidth <= 960) closeSidebar();
+      if (compact===(innerWidth<=960)) return;
+      compact=innerWidth<=960;
+      if (compact || prefs.hideTree) closeSidebar(); else openSidebar();
       syncSidebarButton(!document.body.classList.contains('sidebar-hidden'));
     }, {passive: true});
     $('focus-mode').onclick = () => {
@@ -2054,14 +1987,13 @@
       if (meta && event.shiftKey && event.key.toLowerCase() === 'f' && !busy) {
         event.preventDefault();
         if (document.body.classList.contains('focus-mode')) $('focus-mode').click();
-        if (!$('desk').hidden) { $('find-doc').focus(); return; }
         openSidebar();
         $('search').focus();
         $('search').select();
         return;
       }
       if (ready && !typing && !meta && !event.altKey && event.key.toLowerCase() === 'n') { event.preventDefault(); createDraft(); return; }
-      if (typing || !$('desk').hidden || sourceMode) return;
+      if (typing || sourceMode) return;
       if (!meta && !event.altKey && event.key === '/') {
         if (!ready || busy) return;
         event.preventDefault();
@@ -2103,7 +2035,6 @@
     });
     document.addEventListener('drop', event => {
       if (!event.dataTransfer?.types?.includes('Files')) return;
-      if (!$('desk').hidden) desk.write();
       handleDrop(event);
     }, true);
   }
@@ -2155,6 +2086,30 @@
           slash = buildSlashMenu();
           const context = {
             insert:kind=>insertSnippet(Commands.search('').find(item=>item.id===kind)),
+            api, closeSidebar, imageTarget, insertImageAt, setBody, readBody, persist, normalizeDraft,
+            checkpoint:(d,force)=>desk.checkpoint(d,force),
+            get source(){return sourceMode;},
+            async updateBodies(edits) {
+              if (busy || uploads || bodyComposing) return false;
+              flushEdit();
+              if (edits.some(e=>e.doc.body!==e.before || !drafts.includes(e.doc))) {
+                toast('笔记内容有变动，请重新预览。');return false;
+              }
+              const prior=edits.map(e=>({...e.doc}));
+              for (const e of edits) {
+                desk.checkpoint(e.doc,true);
+                e.doc.body=e.after;
+                markEdited(e.doc);
+              }
+              if (!persist()) {
+                edits.forEach((e,i)=>Object.assign(e.doc,prior[i]));
+                toast('未能写入全部修改，请先导出备份。');return false;
+              }
+              if (edits.some(e=>e.doc===active)) applyDraft(active);
+              else renderList();
+              if (me) for (const e of edits) if(e.doc.unsynced) cloudSave(e.doc).catch(()=>{});
+              return true;
+            },
             prefs, editor, cloudHost, savePrefs, flushEdit, leaveDraft, openDraft, openPost, createDraft,
             renderList, visibleDrafts, toggleSource, toast, dialog, changed, pickImage,
             get active(){return active;}, get drafts(){return drafts;}, get me(){return me;},

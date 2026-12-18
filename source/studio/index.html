@@ -10,7 +10,6 @@ layout: false
 <link rel="stylesheet" href="/vendor/vditor/dist/index.css"><link rel="stylesheet" href="/vendor/fonts/chinese/index.css"><link rel="stylesheet" href="/vendor/fonts/inter/index.css"><link rel="stylesheet" href="/vendor/fonts/code/index.css"><link rel="stylesheet" href="/studio/studio.css">
 <link rel="stylesheet" href="/studio/workspace.css">
 <link rel="stylesheet" href="/studio/table-tools.css">
-<link rel="stylesheet" href="/studio/document-tree.css">
 <link rel="stylesheet" href="/studio/modern.css">
 <link rel="stylesheet" href="/vendor/katex/katex.min.css">
 <link rel="stylesheet" href="/studio/reading.css">
@@ -21,14 +20,12 @@ layout: false
  <div class="brand">
   <button id="toggle-sidebar" class="icon-button" aria-label="收起文章栏" aria-expanded="true" title="显示或隐藏文章栏">☰</button>
   <a href="/" class="wordmark" title="公开笔记">Sleepy<span class="brand-dot">.</span></a>
-  <button id="go-desk">工作台</button>
+  <a class="public-link" href="/">公开笔记</a><strong class="room-name">写作室</strong>
   <button id="quick" title="快速切换 (Ctrl+P)" aria-label="快速切换"><i data-lucide="search"></i></button>
   <small id="account" class="account">本机草稿</small>
  </div>
  <div class="crumb" id="crumb"><span class="crumb-root">我的文档</span><span class="crumb-separator" aria-hidden="true">/</span><span id="crumb-title">未命名</span></div>
  <div class="header-actions">
-  <button id="resume">写作室</button>
-  <button id="compose" class="primary"><i data-lucide="plus"></i>新建笔记</button>
   <div class="save-chip" id="save-chip" data-state="saved" role="status" aria-live="polite" title="草稿自动保存在本机；Ctrl / ⌘ + S 立即保存"><span class="save-dot" aria-hidden="true"></span><span id="save-text">正在载入</span></div>
   <span class="actions-divider" aria-hidden="true"></span>
   <button id="theme-toggle" class="icon-button" aria-label="切换深浅色" title="切换深浅色（跟随系统 / 浅色 / 深色）">◐</button>
@@ -46,47 +43,36 @@ layout: false
     <button role="menuitem" id="toggle-outline" aria-pressed="false">大纲</button>
     <button role="menuitem" id="toggle-wide" aria-pressed="false">宽屏写作</button>
     <button role="menuitem" id="toggle-typer" aria-pressed="false">打字机模式</button>
+    <button role="menuitem" id="check-note">发布前检查</button>
+    <button role="menuitem" id="immersive" aria-pressed="true">输入时淡化工具栏</button>
     <button role="menuitem" id="shortcuts">键盘快捷键</button>
    </div>
   </div>
  </div>
 </header>
 <div class="notice" id="notice"><span>草稿自动保存在此浏览器。用“导出”下载备份，或通过左栏登录云端同步。</span><button id="notice-close" class="icon-button" aria-label="关闭提示" title="关闭提示">×</button></div>
-<main id="desk" hidden>
- <aside><nav id="filters"></nav><div id="desk-account"></div></aside>
- <section>
-  <div id="recent"></div>
-  <div class="desk-head"><h1 id="collection"></h1>
-   <label><i data-lucide="search"></i><input id="find-doc" type="search" placeholder="搜索笔记" aria-label="搜索笔记"></label>
-   <select id="order" aria-label="排序"><option value="time">最近更新</option><option value="custom">手动排序</option><option value="title">按标题</option></select>
-   <button id="density" aria-label="切换列表密度"></button>
-  </div>
-  <div id="shelf"></div>
- </section>
-</main>
 <div class="workspace">
  <aside class="sidebar">
   <button id="close-sidebar" class="icon-button sidebar-close" aria-label="收起文章栏" title="收起文章栏">×</button>
-  <button id="new" class="new-doc"><span>＋</span> 新建文章<kbd>N</kbd></button>
-  <div class="search-wrap">
-   <span class="search-icon" aria-hidden="true">⌕</span>
-   <input id="search" class="article-search" type="search" placeholder="搜索标题、内容、标签" aria-label="搜索文章与草稿">
+  <div class="rail-top"><label><i data-lucide="search"></i><input type="search" id="search" placeholder="搜索笔记" aria-label="搜索笔记"></label>
+   <button id="new" title="新建笔记" aria-label="新建笔记"><i data-lucide="square-pen"></i></button></div>
+  <nav id="filters" aria-label="笔记筛选"></nav>
+  <div class="tree-heading">
+    <select id="collection" aria-label="按主题筛选"></select>
+    <button id="new-child" title="在当前笔记下新建子文档" aria-label="新建子文档"><i data-lucide="plus"></i></button>
+    <button id="tree-settings" aria-label="排序和显示" title="排序和显示"><i data-lucide="sliders-horizontal"></i></button>
   </div>
-  <nav id="results" class="results" aria-label="搜索结果"></nav>
-  <section id="posts-section" hidden>
-   <div class="section-head"><h3>博客文章</h3><button id="refresh-posts" class="text-button">刷新</button></div>
-   <p id="posts-message" role="status">登录后读取博客文章列表。</p>
-   <nav id="posts" aria-label="博客文章"></nav>
-  </section>
-  <section id="drafts-section">
-   <div class="section-head"><h3>文档</h3><button id="new-child" class="text-button" title="在当前文档下新建子文档">＋ 子文档</button></div>
-   <nav id="drafts" aria-label="文档树"></nav>
-  </section>
+  <div id="tree-options" hidden>
+   <select id="order" aria-label="排序"><option value="time">最近更新</option><option value="custom">手动排序</option><option value="title">按标题</option></select>
+   <button id="density"></button><button id="fold-tree" title="折叠全部" aria-label="折叠全部"><i data-lucide="list-collapse"></i></button>
+  </div>
+  <nav id="drafts" aria-label="文档树"></nav>
+  <div id="posts-section" hidden><span id="posts-message" role="status"></span><button id="refresh-posts">刷新文章</button></div>
+  <nav id="toolbox" aria-label="笔记工具"></nav>
   <div class="aside-foot">
    <a class="cloud-link" id="login" href="https://sleepym-blog-studio.2036681827.workers.dev/studio/">登录云端同步 ↗</a>
    <button id="logout" hidden class="text-button">退出登录</button>
    <a class="cloud-link" id="other-writers" href="/admin/">其他写作方式 ↗</a>
-   <p class="aside-hint">草稿自动保存在本机，发布才更新博客。</p>
   </div>
  </aside>
  <main class="canvas">
@@ -118,6 +104,7 @@ layout: false
   </article>
   <div class="publish-bar"><button id="recover" hidden>保留备份并读取最新版本</button><a id="deployment" hidden target="_blank" rel="noopener">查看发布进度 ↗</a></div>
  </main>
+ <aside id="reference" hidden></aside>
  <aside class="outline-rail" id="outline-rail" aria-label="大纲">
   <h4>大纲</h4>
   <nav id="outline" class="outline"></nav>
@@ -133,8 +120,8 @@ layout: false
 </nav>
 <div id="drop-hint" class="drop-hint" hidden><span>松手插入图片或 Markdown 文件</span></div>
 <input id="file" type="file" accept=".md,.markdown,.txt" hidden>
-<script src="/vendor/field.js"></script>
-<script src="/studio/desk.js"></script>
+<script src="/vendor/field.js?v=room"></script>
+<script src="/studio/library.js"></script><script src="/studio/desk.js"></script>
 <script src="/studio/blocks.js"></script>
 <script src="/studio/frontmatter.js"></script><script src="/studio/commands.js"></script><script src="/studio/toolbar.js"></script><script src="/studio/editing.js"></script><script id="vditorIconScript" src="/vendor/vditor/dist/js/icons/ant.js"></script><script src="/vendor/vditor/dist/index.min.js"></script><script src="/studio/table-tools.js"></script><script src="/studio/document-tree.js"></script><script src="/studio/studio.js"></script>
 </body></html>

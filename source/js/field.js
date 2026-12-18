@@ -3,6 +3,20 @@
  const $=s=>document.querySelector(s),root=document.documentElement;
  const dialog=$('#finder'),input=$('#finder input');
  let notes;
+ const typography=$('#reading');
+ typography.hidden=!$('.prose');
+ try{root.dataset.reading=localStorage.getItem('sleepy-reading')||'auto'}catch{}
+ typography.onclick=()=>{
+  const box=document.createElement('dialog');box.className='reading-options';
+  for(const [mode,label] of [['auto','跟随文章'],['paper','极简纸张'],['journal','纸质书刊'],['docs','技术文档']]){
+   const button=document.createElement('button');
+   button.textContent=label;button.setAttribute('aria-pressed',root.dataset.reading===mode);
+   button.onclick=()=>{root.dataset.reading=mode;try{localStorage.setItem('sleepy-reading',mode)}catch{} box.close()};
+   box.append(button);
+  }
+  box.onclick=e=>{if(e.target===box)box.close()};
+  box.onclose=()=>box.remove();document.body.append(box);box.showModal();
+ };
  function results(){
   const query=input.value.toLowerCase().trim(),list=$('#finder section');
   list.replaceChildren();

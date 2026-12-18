@@ -2,6 +2,21 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const {kind, unique, references, imageStyle, formatImages} = require('../lib/notes');
+const {readFileSync} = require('node:fs');
+const {runInNewContext} = require('node:vm');
+
+test('bulk replacement preserves structural metadata and embedded images', () => {
+  const ctx={onmessage:null,postMessage:data=>{ctx.result=data;}};
+  runInNewContext(readFileSync('source/studio/replace-worker.js','utf8'),ctx);
+  const bodies=['<!-- studio-document {"id":"A"} -->\nA ![A](data:image/png;base64,AAA=)','a'];
+  ctx.onmessage({data:{bodies,find:'A',replace:'$1',exact:true}});
+  assert.equal(ctx.result.total,2);
+  assert.equal(ctx.result.changes[0].after,'<!-- studio-document {"id":"A"} -->\n$1 ![$1](data:image/png;base64,AAA=)');
+  ctx.onmessage({data:{bodies,find:'(A)',replace:'$1!',regex:true}});
+  assert.equal(ctx.result.changes[1].after,'a!');
+  ctx.onmessage({data:{bodies,find:'(',replace:'',regex:true}});
+  assert.ok(ctx.result.error);
+});
 
 test('only unique note titles resolve; ambiguous or missing references remain text', () => {
   const docs=[{title:'随笔'},{title:'项目'},{title:'项目'}];
