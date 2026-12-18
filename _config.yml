@@ -1,4 +1,4 @@
-title: 我的个人博客
+title: Sleepy. 手记
 subtitle: 记录、学习与分享
 description: 保存值得留下的经验与想法。
 author: sleepy-m
@@ -22,7 +22,7 @@ future: false
 date_format: YYYY-MM-DD
 updated_option: date
 per_page: 10
-theme: fluid
+theme: field
 search:
   path: search.xml
   field: post

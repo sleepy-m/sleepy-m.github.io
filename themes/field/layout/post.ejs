@@ -1,0 +1,9 @@
+<% const d=fieldSummary(page), related=fieldBacklinks(page); %>
+<div class="reader">
+<article class="prose <%= d.kind %>">
+<div class="line"><a href="/" class="read"><i data-lucide="arrow-left"></i> 公开笔记</a><a class="read" href="https://sleepym-blog-studio.2036681827.workers.dev/studio/?edit=<%= encodeURIComponent(d.source) %>"><i data-lucide="pen-line"></i>编辑这篇</a></div>
+<h1><%= d.title %></h1><div class="byline"><%= d.topics.join(' / ')||'手记' %>　·　<%= d.date %>　<% page.tags.forEach(t=>{ %><a href="/<%= t.path %>">#<%= t.name %></a> <% }) %></div>
+<section id="article"><%- fieldArticle(page) %></section>
+<% if(related.length){ %><%- partial('list',{heading:'提到这篇笔记',items:related,filterable:false}) %><% } %>
+<nav class="line"><% for (const n of [page.prev,page.next]){ if(n){ %><a href="/<%= n.path %>"><%= n.title %></a><% }} %></nav>
+</article><aside id="toc" aria-label="文章目录"></aside></div>

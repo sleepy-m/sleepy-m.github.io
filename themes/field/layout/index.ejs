@@ -1,0 +1,12 @@
+<% const notes=fieldNotes(), first=notes[0]; if(first && page.current===1){ %>
+<section class="feature">
+ <div><div class="eyebrow">精选手记　 /　<%= first.topics[0]||'笔记' %>　·　<%= first.date %></div>
+ <h1><a href="/<%= first.path %>"><%= first.title %></a></h1><p><%= first.desc.slice(0,82) %><%= first.desc.length>82?'…':'' %></p>
+ <a class="read" href="/<%= first.path %>">阅读全文 <i data-lucide="arrow-right"></i></a></div>
+ <a href="/<%= first.path %>" class="cover" aria-label="<%= first.title %>">
+ <% if(first.image){ %><img src="<%= first.image %>" alt=""><% } %>
+ <canvas width="960" height="540" data-cover="<%= first.kind %>" aria-label="文章配图" <%= first.image?'hidden':'' %>></canvas>
+ </a>
+</section>
+<% } %>
+<%- partial('list',{heading:'近期笔记',items:page.current===1?notes.slice(1):page.posts.map(fieldSummary),filterable:true}) %>

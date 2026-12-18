@@ -1,13 +1,17 @@
 # 个人博客
 
-使用 Hexo + Fluid + GitHub Pages。文章以 Markdown 保存。
+使用 Hexo + Field + GitHub Pages。文章以 Markdown 保存。
 
 ## 写作工作台（/studio/）
 
 入口：https://sleepy-m.github.io/studio/ 。本地预览：双击“本地预览.cmd”后打开 http://127.0.0.1:4000/studio/ 。
 采用 Vditor 3.11.2 即时渲染，依赖随博客托管，不依赖第三方编辑器 CDN。参考飞书文档、Notion、Typora 的写法：
 
-- 卡片式排版：左侧文章列表、中间正文卡片、右侧大纲（窄屏自动收起，手机为抽屉 + 底部操作栏）。
+- [工作台](/studio/?view=desk) 集中管理草稿和公开笔记；收藏、置顶、排序、标签页和回收站只作用于当前浏览器。回收站不会删除云端数据或撤下文章。
+- 工作台与写作室内 Ctrl/⌘ + P 快速切换笔记。编辑器支持源码、发布预览、排版设置和可折叠的文档树、大纲与属性。
+- 通过 [[唯一标题]] 建立笔记链接。公开站点只解析已发布的目标，重名、未找到和代码示例保持原样。
+- 代码块提供语言、行号、折叠和独立编辑；表格支持右键菜单。图片宽度、对齐信息存放在 Markdown 图片说明末尾。
+- 本机版本历史使用 IndexedDB，每篇保留最多 25 个快照；编辑、切换和手动保存时记录，可查看差异并恢复。本机模式和云端域名不共享浏览器数据。
 - 选中任意文字浮出格式条：加粗、斜体、删除线、行内代码、链接，以及标题、引用、列表、待办。
 - 行首输入 `/` 打开插入菜单（标题、表格、公式、图片、摘要分隔……），支持中文输入法筛选。
 - 标题、日期、分类和标签可在正文上方填写。父文档和 Markdown 导出状态在“更多属性”中。
@@ -32,9 +36,8 @@
 
 ## 博客外观
 
-首页使用银白蓝灰背景和本站 SVG 封面，深色模式切换为石墨色背景。中文使用 Noto Sans SC Variable，英文使用 Inter Variable，代码使用 JetBrains Mono。
-字体、核心脚本、代码复制和 KaTeX 样式均随站托管。文章阅读进度条和轻量圆环光标已开启；触屏或 prefers-reduced-motion 模式不启用光标动画。
-外观配置：`_config.fluid.yml`，自定义样式：`source/css/personal.css`，交互：`source/js/personal.js`，静态字体与脚本由 `scripts/fluid-assets.js` 从锁定依赖生成。
+主题在 `themes/field`，公开页布局和交互在 `source/css/field.css`、`source/js/field.js`。正文排版与写作室预览共享 `source/studio/reading.css`。
+`scripts/field.js` 在构建期间生成公开文章目录、全文索引、反向链接和浏览器脚本。字体和 KaTeX 由 `scripts/fluid-assets.js` 从锁定依赖生成。
 原 NexT 配置保留在 `_config.next.yml`，可通过历史版本恢复。
 
 ## 日常使用
@@ -67,7 +70,7 @@
 3. 双击 `发布博客.cmd`，核对修改并确认发布。GitHub Actions 成功后网站更新。
 
 文章在 `source/_posts`，个人介绍在 `source/about/index.md`。
-博客名称、作者和网址在 `_config.yml`，Fluid 导航和主题在 `_config.fluid.yml`。
+博客名称、作者和网址在 `_config.yml`，导航在 `themes/field/layout/layout.ejs`。
 示例文章可以直接修改或删除。
 
 ## 网站与发布

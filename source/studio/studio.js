@@ -1,6 +1,5 @@
 'use strict';
-// Writing studio: a card-style editor on a quiet canvas, with a Feishu-like
-// selection bubble, a "/" insert menu, tag chips and a live outline.
+// The draft model is shared by both editing modes and the desk.
 (() => {
   const $ = id => document.getElementById(id);
   const cloudHost = location.hostname === 'sleepym-blog-studio.2036681827.workers.dev';
@@ -23,6 +22,8 @@
   let editTimer = 0, persistTimer = 0, listTimer = 0, syncTimer = 0, outlineTimer = 0;
   let queue = Promise.resolve();
   let prefs = loadPrefs();
+  let desk, sourceMode = false;
+  const visibleDrafts = () => drafts.filter(d => !prefs.trash?.includes(d.id));
   let extrasWanted = false;
   // Vditor is pinned to 3.11.2. Keep its DOM and undo state together when
   // switching documents; history stays in memory and is never sent to cloud.
@@ -53,6 +54,7 @@
     const session = documentSessions.get(draft.id);
     if (!session || session.body !== draft.body) return false;
     const root = editorRoot();
+    if (!root) return false;
     root.innerHTML = session.html;
     editor.vditor.undo.ir = structuredClone(session.undo);
     editor.vditor.undo.resetIcon(editor.vditor);
@@ -73,7 +75,7 @@
   // ---------------------------------------------------------------- utilities
   function loadPrefs() {
     try {
-      return {theme: 'paper', wide: false, typer: false, outline: true, notice: true, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')};
+      return {theme: 'paper', ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}')};
     } catch {
       return {theme: 'paper', wide: false, typer: false, outline: true, notice: true};
     }
@@ -97,6 +99,7 @@
   const SAVE_LABEL = {loading: '正在载入', saved: '已保存', dirty: '正在保存…', saving: '保存中…', error: '保存失败', cloud: '云端已保存'};
   function setSaveState(state, text) {
     $('save-chip').dataset.state = state;
+    $('save-chip').dataset.label = SAVE_LABEL[state] || text || '';
     $('save-text').textContent = text || SAVE_LABEL[state] || '';
   }
   function stamp() { return new Intl.DateTimeFormat('zh-CN', {hour: '2-digit', minute: '2-digit', hour12: false}).format(new Date()); }
@@ -129,8 +132,9 @@
       }
     } catch { storageFailed = true; }
     if (!drafts.length) drafts = [normalizeDraft({})];
-    const recent = drafts.slice().sort((a, b) => String(b.updated || '').localeCompare(String(a.updated || '')));
-    active = drafts.find(draft => draft.id === prefs.activeId) || recent[0];
+    if (!visibleDrafts().length) drafts.unshift(normalizeDraft({}));
+    const recent = visibleDrafts().sort((a, b) => String(b.updated || '').localeCompare(String(a.updated || '')));
+    active = recent.find(draft => draft.id === prefs.activeId) || recent[0];
   }
   const localConflicts = new Set();
   const recoveredDrafts = new WeakMap();
@@ -269,6 +273,7 @@
   // ------------------------------------------------------------------- the form
   function tagValues(field) { return field === 'tags' ? active.tags : active.categories; }
   function setTagValues(field, values) {
+    desk?.checkpoint(active);
     if (field === 'tags') active.tags = values; else active.categories = values;
     renderChips(field, values);
   }
@@ -333,7 +338,27 @@
     button.textContent = '另有 ' + count + ' 项属性';
     button.title = '文件里还有其它 front matter 字段，导出时原样保留。';
   }
-  function readBody(body = editor.getValue()) {
+  function setBody(text) {
+    if (sourceMode) $('source-body').value = text;
+    else editor.setValue(ensureParagraph(text));
+  }
+  function toggleSource() {
+    flushEdit();
+    sourceMode = !sourceMode;
+    $('source-body').hidden = !sourceMode;
+    $('editor').hidden = sourceMode;
+    document.body.classList.toggle('source-mode', sourceMode);
+    applying = true;
+    try {
+      setBody(active.body);
+      observedBody = readBody();
+      if (!sourceMode) editor.clearStack();
+    } finally { applying = false; }
+    if (sourceMode) $('source-body').focus(); else editor.focus();
+    updateStats();
+    renderOutline();
+  }
+  function readBody(body = sourceMode ? $('source-body').value : editor.getValue()) {
     const tree = active.recovery ? Tree.metadata({body}) : {};
     if (tree.id) return Tree.stamp(body, active.id, tree.parent);
     return /^[\s\u200B]*$/.test(body) ? '' : body;
@@ -345,6 +370,7 @@
     const date = $('date').value || today();
     const published = $('published').checked;
     if (body === observedBody && title === active.title && date === active.date && published === active.published) return false;
+    desk?.checkpoint(active);
     if (body !== observedBody) {
       active.body = body;
       observedBody = body;
@@ -401,11 +427,12 @@
     fillFields();
     applying = true;
     try {
-      editor.setValue(ensureParagraph(draft.body));
+      setBody(draft.body);
       observedBody = readBody();
       bodyComposing = false;
     } finally { applying = false; }
     editor.clearStack();
+    desk?.track(draft);
     if (!restoreDocument(draft)) window.scrollTo(0, 0);
     updateStats();
     renderOutline();
@@ -424,7 +451,7 @@
   }
   function updateStats() {
     if (!ready) return;
-    const body = editor.getValue();
+    const body = readBody();
     const {chars, words, total} = wordCount(body);
     $('body-placeholder').hidden = !/^[\s\u200B]*$/.test(body);
     const minutes = Math.max(1, Math.round(chars / 320 + words / 200));
@@ -467,7 +494,7 @@
   function renderOutline() {
     if (!ready) return;
     const rail = $('outline');
-    const items = [...(editorRoot()?.querySelectorAll('h1,h2,h3,h4,h5,h6') || [])];
+    const items = sourceMode ? headingsOf(readBody()) : [...(editorRoot()?.querySelectorAll('h1,h2,h3,h4,h5,h6') || [])];
     rail.replaceChildren();
     if (!items.length) {
       const empty = document.createElement('p');
@@ -479,13 +506,14 @@
     items.forEach((heading, index) => {
       const link = document.createElement('a');
       link.href = '#';
-      link.className = 'outline-item level-' + heading.tagName[1];
-      link.textContent = headingText(heading);
+      link.className = 'outline-item level-' + (sourceMode ? heading.level : heading.tagName[1]);
+      link.textContent = sourceMode ? heading.text : headingText(heading);
       link.onclick = event => { event.preventDefault(); jumpToHeading(index); };
       rail.append(link);
     });
   }
   function jumpToHeading(index) {
+    if (sourceMode) document.querySelector('#doc-tools [aria-pressed=true]')?.click();
     const heading = editorRoot()?.querySelectorAll('h1,h2,h3,h4,h5,h6')[index];
     if (!heading) return;
     heading.scrollIntoView({behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth', block: 'start'});
@@ -510,7 +538,8 @@
       button.onclick = () => openDraft(draft);
       buttons.set(draft, button);
     }
-    Tree.render($('drafts'), drafts, buttons);
+    Tree.render($('drafts'), visibleDrafts(), buttons);
+    desk?.render();
     fillParents();
     filterArticles();
   }
@@ -529,7 +558,7 @@
       return;
     }
     Tree.filter($('drafts'), query);
-    const hits = drafts.filter(draft => (draft.title + '\n' + draft.tags.join(' ') + '\n' + draft.categories.join(' ') + '\n' + draft.body).toLocaleLowerCase().includes(query)).slice(0, 30);
+    const hits = visibleDrafts().filter(draft => (draft.title + '\n' + draft.tags.join(' ') + '\n' + draft.categories.join(' ') + '\n' + draft.body).toLocaleLowerCase().includes(query)).slice(0, 30);
     if (!hits.length) {
       const empty = document.createElement('p');
       empty.className = 'results-empty';
@@ -566,7 +595,7 @@
     none.value = '';
     none.textContent = '无（顶级）';
     select.append(none);
-    for (const draft of drafts) {
+    for (const draft of visibleDrafts()) {
       if (blocked.has(Tree.id(draft))) continue;
       const option = document.createElement('option');
       option.value = Tree.id(draft);
@@ -595,6 +624,7 @@
     if (!ready || busy) return;
     commitTagInputs();
     flushEdit();
+    desk?.checkpoint(active, true);
     const saved = persist();
     if (me && !cloudLoading && !conflict && !active.recovery && !localConflicts.has(active)) {
       clearTimeout(syncTimer);
@@ -608,6 +638,7 @@
   function leaveDraft() {
     commitTagInputs();
     flushEdit();
+    desk?.checkpoint(active, true);
     clearTimeout(syncTimer);
     persist();
     if (me && active.unsynced && !conflict) cloudSave().catch(() => {});
@@ -615,8 +646,9 @@
 
   function openDraft(draft) {
     if (busy || !ready) return;
+    desk?.write();
     if (innerWidth <= 960) closeSidebar();
-    if (draft === active) return;
+    if (draft === active) { desk?.track(active); desk?.render(); return; }
     leaveDraft();
     applyDraft(draft);
     if (!storageFailed && !localConflicts.has(draft)) status(draft.recovery ? '已打开本机恢复副本。' : draft.conflict ? '云端有新版本，可先下载本机备份。' : draft.unsynced ? '已打开待同步的本机草稿。' : draft.cloud ? '已打开云端草稿' : '已打开本机草稿');
@@ -625,6 +657,7 @@
 
   function createDraft({title = '', body = '', date = '', categories = [], tags = [], published = true, entries = [], silent = false} = {}) {
     if (!ready || busy) return null;
+    desk?.write();
     leaveDraft();
     const draft = normalizeDraft({
       id: crypto.randomUUID(), title, body, date: date || today(),
@@ -708,6 +741,7 @@
     $('posts-message').textContent = '正在读取博客文章……';
     try {
       const items = await api('/api/posts');
+      desk?.posts(items);
       $('posts').replaceChildren();
       $('posts-message').textContent = items.length ? '点开即可编辑，改完点“更新”。' : '仓库里还没有文章。';
       for (const item of items) {
@@ -743,6 +777,7 @@
         draft = normalizeDraft({...loaded, cloud: true});
         drafts.unshift(draft);
       }
+      desk?.write();
       applyDraft(draft);
       persist();
       status(existing ? '已打开原文章；点“更新”才改动原文。' : '原文章已载入，点“更新”发布修改。');
@@ -783,7 +818,7 @@
       }
       const changedDuringConnect = editVersion !== versionAtStart || active !== activeAtStart;
       const hasDraft = active.title || active.body.trim() || active.updated;
-      const next = hasDraft ? active : drafts.find(draft => draft.unsynced) || drafts.find(draft => draft.cloud) || active;
+      const next = hasDraft ? active : visibleDrafts().find(draft => draft.unsynced) || visibleDrafts().find(draft => draft.cloud) || active;
       if (!changedDuringConnect) applyDraft(next);
       else {
         conflict = !!active.conflict;
@@ -795,6 +830,7 @@
       loadPosts().catch(() => {});
     } catch (error) {
       if (error.status === 401) {
+        desk?.login();
         if (!storageFailed) status('未登录，草稿只保存在这台浏览器。');
       } else {
         toast('云端连接未完成：' + error.message);
@@ -900,6 +936,7 @@
       }
       if (drafts.some(draft => draft.unsynced)) throw Error('仍有草稿待同步，请先核对或下载备份。');
       await api('/api/logout', 'POST', {});
+      await desk?.forget(drafts.filter(d=>d.cloud));
       try {
         const latest = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
         const kept = latest.filter(draft => !draft.cloud || draft.unsynced || storedDrafts.get(draft.id) !== JSON.stringify(draft));
@@ -1017,7 +1054,7 @@
   }
   async function insertImage(file, draft = active, target = imageTarget()) {
     if (!ready || busy) return false;
-    const bodyAtStart = draft === active ? editor.getValue() : draft.body;
+    const bodyAtStart = draft === active ? readBody() : draft.body;
     const limit = cloudHost ? Math.floor((CLOUD_BODY_LIMIT - new TextEncoder().encode(bodyAtStart).length - 512) * 0.75) : 2 * 1024 * 1024;
     uploads++;
     try {
@@ -1033,12 +1070,13 @@
       const markdown = '![' + alt + '](' + data + ')';
       draft = recoveredDrafts.get(draft) || draft;
       const isCurrent = draft === active;
-      const body = isCurrent ? editor.getValue() : draft.body;
+      const body = isCurrent ? readBody() : draft.body;
       if (cloudHost && new TextEncoder().encode(body + markdown + '\n\n').length > CLOUD_BODY_LIMIT) {
         throw Error('图片超过剩余云端容量，请先压缩或使用图片链接。');
       }
       if (isCurrent) {
-        insertImageAt(markdown, target);
+        if (sourceMode) $('source-body').setRangeText(markdown, $('source-body').selectionStart, $('source-body').selectionEnd, 'end');
+        else insertImageAt(markdown, target);
         changed();
       } else {
         draft.body = body.trimEnd() + '\n\n' + markdown + '\n';
@@ -1321,7 +1359,7 @@
     // into a fenced block. Inside an existing code block, pair a single tick.
     const pairs = {'(': ')', '[': ']', '{': '}', '"': '"', "'": "'"};
     mount.addEventListener('click', event => {
-      const image = event.target.closest?.('[data-type="img"]:has(img[src^="data:"])');
+      const image = event.target.closest?.('[data-type="img"]:has(img)');
       if (!image) return;
       event.preventDefault(); event.stopImmediatePropagation();
       editorRoot()?.focus({preventScroll: true});
@@ -1568,6 +1606,7 @@
   function showShortcuts() {
     const rows = [
       ['Ctrl / ⌘ + S', '立即保存（登录后同时同步云端）'],
+      ['Ctrl / ⌘ + P', '快速切换笔记'],
       ['/', '在正文任意位置打开插入菜单；直接继续输入会写入普通斜杠'],
       ['选中文字', '出现格式浮条：加粗、标题、列表、链接'],
       ['Ctrl / ⌘ + B / I / K', '加粗 / 斜体 / 链接'],
@@ -1612,6 +1651,7 @@
 
   // -------------------------------------------------------------------- controls
   function controls(disabled) {
+    $('source-body').readOnly = disabled;
     busy = disabled;
     for (const id of ['new', 'new-child', 'import', 'export', 'export-body', 'title', 'date', 'tags', 'categories', 'published', 'save-cloud', 'publish', 'publish-local', 'refresh-posts', 'logout', 'recover', 'parent-doc']) {
       const element = $(id);
@@ -1654,7 +1694,8 @@
     const theme = THEMES.includes(prefs.theme) ? prefs.theme : 'paper';
     document.body.dataset.theme = theme;
     $('theme-toggle').title = '外观：' + THEME_NAME[theme] + '（点击切换）';
-    $('theme-toggle').textContent = theme === 'dark' ? '☾' : theme === 'light' ? '☀' : '◐';
+    $('theme-toggle').innerHTML = '<i data-lucide="' + ({dark:'moon',light:'sun',paper:'monitor'})[theme] + '"></i>';
+    Field.icons();
   }
   function applyPrefs() {
     document.body.classList.toggle('outline-hidden', !prefs.outline);
@@ -1880,7 +1921,7 @@
       if (conflict) { toast('请先处理当前文档的版本冲突。'); return; }
       flushEdit();
       const parentId = Tree.id(active);
-      editor.setValue(Tree.stamp(editor.getValue(), parentId, Tree.parent(active)));
+      setBody(Tree.stamp(readBody(), parentId, Tree.parent(active)));
       changed();
       clearTimeout(syncTimer);
       if (me) await cloudSave().catch(() => {});
@@ -1891,16 +1932,17 @@
     $('parent-doc').onchange = () => {
       if (!ready || busy) return;
       flushEdit();
-      editor.setValue(Tree.stamp(editor.getValue(), Tree.id(active), $('parent-doc').value));
+      setBody(Tree.stamp(readBody(), Tree.id(active), $('parent-doc').value));
       changed();
       toast($('parent-doc').value ? '已设为子文档。' : '已设为顶级文档。');
     };
     $('title').addEventListener('input', () => {
+      $('title').value = $('title').value.replace(/[\r\n]+/g,' ');
       changed();
       $('crumb-title').textContent = $('title').value.trim() || '无标题文章';
     });
     $('title').addEventListener('keydown', event => {
-      if (!event.isComposing && event.keyCode !== 229 && event.key === 'Enter' && ready && !busy) { event.preventDefault(); editor.focus(); }
+      if (!event.isComposing && event.keyCode !== 229 && event.key === 'Enter' && ready && !busy) { event.preventDefault(); sourceMode ? $('source-body').focus() : editor.focus(); }
     });
     $('date').addEventListener('change', () => { commit(); stateChanged(); });
     $('published').addEventListener('change', () => {
@@ -1921,7 +1963,7 @@
       if (event.key === 'Escape') { $('search').value = ''; filterArticles(); $('search').blur(); }
       if (event.key === 'Enter') document.querySelector('#results .result, #drafts .doc-tree-line > button')?.click();
     });
-    if (innerWidth <= 960) closeSidebar();
+    closeSidebar();
     setupMenus();
     $('notice-close').onclick = () => { $('notice').hidden = true; prefs.notice = false; savePrefs(); };
     $('toggle-sidebar').onclick = () => { if (document.body.classList.contains('sidebar-hidden')) openSidebar(); else closeSidebar(); };
@@ -1933,8 +1975,7 @@
     });
     // Resizing across the phone breakpoint must also settle the drawer state.
     window.addEventListener('resize', () => {
-      if (innerWidth > 960) document.body.classList.remove('sidebar-hidden');
-      else if (innerWidth <= 960) closeSidebar();
+      if (innerWidth <= 960) closeSidebar();
       syncSidebarButton(!document.body.classList.contains('sidebar-hidden'));
     }, {passive: true});
     $('focus-mode').onclick = () => {
@@ -1993,6 +2034,7 @@
     $('mobile-menu').onclick = () => openSidebar();
     const openInsertMenu = () => {
       if (!ready || busy) return;
+      if (sourceMode) { pickImage(); return; }
       editor.focus();
       if (innerWidth <= 960) closeSidebar();
       slash?.open();
@@ -2005,19 +2047,21 @@
 
     document.addEventListener('keydown', event => {
       if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
+      if (document.querySelector('dialog[open]')) return;
       const typing = !!document.activeElement?.closest?.('.vditor-reset, input, textarea, select');
       const meta = event.ctrlKey || event.metaKey;
       if (meta && event.key.toLowerCase() === 's') { event.preventDefault(); saveNow(); return; }
       if (meta && event.shiftKey && event.key.toLowerCase() === 'f' && !busy) {
         event.preventDefault();
         if (document.body.classList.contains('focus-mode')) $('focus-mode').click();
+        if (!$('desk').hidden) { $('find-doc').focus(); return; }
         openSidebar();
         $('search').focus();
         $('search').select();
         return;
       }
       if (ready && !typing && !meta && !event.altKey && event.key.toLowerCase() === 'n') { event.preventDefault(); createDraft(); return; }
-      if (typing) return;
+      if (typing || !$('desk').hidden || sourceMode) return;
       if (!meta && !event.altKey && event.key === '/') {
         if (!ready || busy) return;
         event.preventDefault();
@@ -2057,7 +2101,11 @@
       $('drop-hint').hidden = true;
       document.body.classList.remove('dropping');
     });
-    document.addEventListener('drop', handleDrop, true);
+    document.addEventListener('drop', event => {
+      if (!event.dataTransfer?.types?.includes('Files')) return;
+      if (!$('desk').hidden) desk.write();
+      handleDrop(event);
+    }, true);
   }
 
   let slash = null, editorAssist = null;
@@ -2088,7 +2136,7 @@
           },
         },
         input: body => {
-          if (ready && !bodyComposing && readBody(body) !== observedBody) changed();
+          if (ready && !sourceMode && !bodyComposing && readBody(body) !== observedBody) changed();
         },
         // Only the / menu intercepts keys; anything else must reach Vditor
         // untouched, otherwise Vditor re-renders and the selection collapses.
@@ -2105,6 +2153,17 @@
             field.setAttribute('aria-placeholder', '从这里开始写');
           }
           slash = buildSlashMenu();
+          const context = {
+            insert:kind=>insertSnippet(Commands.search('').find(item=>item.id===kind)),
+            prefs, editor, cloudHost, savePrefs, flushEdit, leaveDraft, openDraft, openPost, createDraft,
+            renderList, visibleDrafts, toggleSource, toast, dialog, changed, pickImage,
+            get active(){return active;}, get drafts(){return drafts;}, get me(){return me;},
+            get busy(){return busy || bodyComposing || !!uploads;},
+            restore(data){ Object.assign(active,data); applyDraft(active); stateChanged(); persist(); }
+          };
+          desk = StudioDesk.mount(context);
+          StudioBlocks.mount(context);
+          desk.start();
           renderList();
           persist();
           if (!storageFailed) status('草稿自动保存在这台浏览器。');

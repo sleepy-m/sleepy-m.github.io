@@ -1,0 +1,25 @@
+:root{color-scheme:light dark;--sheet:light-dark(#fdfdfb,#1b1d1e);--wash:light-dark(#f4f5f2,#242727);--text:light-dark(#202a2c,#ecefeb);--sub:light-dark(#606b70,#adb7bb);--rule:light-dark(#e1e5e2,#383d3c);--tone:light-dark(#206453,#94cebd);--tint:light-dark(#e7f1eb,#273d35);--orange:light-dark(#ae4922,#f29d73);--serif:Georgia,"Songti SC","STSong","Noto Serif SC",SimSun,serif;--sans:"Inter Variable","Noto Sans SC Variable",system-ui,sans-serif}
+[data-theme=dark]{color-scheme:dark}[data-theme=light]{color-scheme:light}
+.prose{max-width:720px;margin:42px auto;min-width:0;overflow-wrap:anywhere;font:17px/1.95 var(--sans);color:var(--text)}
+.prose.essay{font-family:var(--serif);max-width:650px;line-height:2.1}
+.prose.tech{max-width:790px}
+.prose h1,.prose h2,.prose h3,.prose h4{line-height:1.48;margin:1.55em 0 .65em;scroll-margin-top:88px;text-wrap:balance}
+.prose h1{font:600 34px/1.45 var(--serif);margin:24px 0 12px}
+.prose h2{font-size:23px}.prose h3{font-size:20px}
+.prose.study h2{border-top:1px solid var(--rule);padding-top:1em}
+.prose .byline{color:var(--sub);font:13px/2 var(--sans);margin-bottom:32px}
+.prose a{color:var(--tone);text-underline-offset:4px}
+.prose img{max-width:100%;height:auto;cursor:zoom-in;border-radius:6px}
+.zoom img{width:auto!important}
+.prose img[data-align]{display:block}.prose [data-align=center]{margin-inline:auto}.prose [data-align=right]{margin-left:auto}
+.prose blockquote{color:var(--sub);border-left:3px solid var(--tone);margin:20px 0;padding:0 18px}
+.prose pre,.prose .katex-display{overflow:auto;max-width:100%}
+.prose pre,.prose code{background:var(--wash);border-radius:6px;font:14px/1.75 "JetBrains Mono",Consolas,monospace}
+.prose pre{padding:18px 22px}.prose :not(pre)>code{padding:2px 5px;color:var(--tone)}
+.prose table{display:block;max-width:100%;overflow:auto;border-collapse:collapse;font-size:15px}
+.prose .sized-table-scroll table{display:table;overflow:visible}
+.prose td,.prose th{border:1px solid var(--rule);padding:8px 12px;text-align:left}.prose th{background:var(--wash)}
+.prose .hljs-keyword,.prose .hljs-section,.prose .hljs-number{color:var(--orange)}
+.prose .hljs-string,.prose .hljs-title,.prose .hljs-attr{color:var(--tone)}
+.prose nav{border-top:1px solid var(--rule);margin-top:35px;padding-top:24px;font-size:14px}
+@media(max-width:650px){.prose{font-size:16px;margin-top:24px}.prose h1{font-size:26px}.prose h2{font-size:21px}}

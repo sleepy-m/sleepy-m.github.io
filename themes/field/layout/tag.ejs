@@ -1,0 +1,2 @@
+<%- partial('list',{heading:page.category||page.tag||'笔记归档',items:page.posts.map(fieldSummary),filterable:false}) %>
+<nav class="pages"><%- paginator({prev_text:'上一页',next_text:'下一页'}) %></nav>

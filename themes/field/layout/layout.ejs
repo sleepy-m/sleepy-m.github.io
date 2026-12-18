@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title><%= page.title ? page.title+' · ' : '' %>Sleepy. 手记</title>
+<meta name="description" content="<%= page.description || config.description %>">
+<link rel="icon" href="/img/blog-mark.svg">
+<% for(const css of ['fonts/chinese/index','fonts/inter/index','fonts/code/index','katex/katex.min']){ %><link rel="stylesheet" href="/vendor/<%= css %>.css"><% } %>
+<link rel="stylesheet" href="/studio/reading.css"><link rel="stylesheet" href="/css/field.css">
+<script>try{document.documentElement.dataset.theme=JSON.parse(localStorage.getItem('sleepym-studio-prefs-v1')||'{}').theme||'paper'}catch{}</script>
+<script defer src="/vendor/field.js"></script><script defer src="/js/field.js"></script>
+</head>
+<body>
+<header class="mast"><div class="frame">
+ <a class="signature" href="/">Sleepy<span>.</span></a>
+ <nav><a href="/" aria-current="page">公开笔记</a><a href="/studio/?view=desk">工作台</a><a href="/studio/">写作室</a></nav>
+ <div class="tools"><button id="find" aria-label="搜索笔记" title="搜索笔记"><i data-lucide="search"></i></button><button id="theme" aria-label="切换外观" title="切换外观"><i data-lucide="moon"></i></button>
+ <a class="primary" href="/studio/?new=1"><i data-lucide="square-pen"></i>新笔记</a></div>
+</div><div id="progress"></div></header>
+<main class="frame"><%- body %></main>
+<footer class="frame"><a href="/archives/">归档</a><a href="/categories/">分类</a><a href="/tags/">标签</a><a href="/about/">关于</a><a href="/writing/">写作帮助</a><a href="/admin/">云端与备选入口</a></footer>
+<dialog id="finder"><div class="line"><input type="search" placeholder="搜索标题、主题和全文" aria-label="搜索标题、主题和全文"><button aria-label="关闭"><i data-lucide="x"></i></button></div><section></section></dialog>
+</body></html>

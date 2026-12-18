@@ -6,23 +6,29 @@ layout: false
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="robots" content="noindex">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'">
-<title>写作工作台</title>
+<title>Sleepy. 手记</title>
 <link rel="stylesheet" href="/vendor/vditor/dist/index.css"><link rel="stylesheet" href="/vendor/fonts/chinese/index.css"><link rel="stylesheet" href="/vendor/fonts/inter/index.css"><link rel="stylesheet" href="/vendor/fonts/code/index.css"><link rel="stylesheet" href="/studio/studio.css">
 <link rel="stylesheet" href="/studio/workspace.css">
 <link rel="stylesheet" href="/studio/table-tools.css">
 <link rel="stylesheet" href="/studio/document-tree.css">
 <link rel="stylesheet" href="/studio/modern.css">
+<link rel="stylesheet" href="/vendor/katex/katex.min.css">
+<link rel="stylesheet" href="/studio/reading.css">
+<link rel="stylesheet" href="/studio/field.css">
 </head>
 <body data-theme="paper">
 <header class="app-header">
  <div class="brand">
   <button id="toggle-sidebar" class="icon-button" aria-label="收起文章栏" aria-expanded="true" title="显示或隐藏文章栏">☰</button>
-  <a href="https://sleepy-m.github.io/" class="wordmark" title="回到博客">S<span class="brand-dot">.</span></a>
-  <span class="brand-name">写作室</span>
+  <a href="/" class="wordmark" title="公开笔记">Sleepy<span class="brand-dot">.</span></a>
+  <button id="go-desk">工作台</button>
+  <button id="quick" title="快速切换 (Ctrl+P)" aria-label="快速切换"><i data-lucide="search"></i></button>
   <small id="account" class="account">本机草稿</small>
  </div>
  <div class="crumb" id="crumb"><span class="crumb-root">我的文档</span><span class="crumb-separator" aria-hidden="true">/</span><span id="crumb-title">未命名</span></div>
  <div class="header-actions">
+  <button id="resume">写作室</button>
+  <button id="compose" class="primary"><i data-lucide="plus"></i>新建笔记</button>
   <div class="save-chip" id="save-chip" data-state="saved" role="status" aria-live="polite" title="草稿自动保存在本机；Ctrl / ⌘ + S 立即保存"><span class="save-dot" aria-hidden="true"></span><span id="save-text">正在载入</span></div>
   <span class="actions-divider" aria-hidden="true"></span>
   <button id="theme-toggle" class="icon-button" aria-label="切换深浅色" title="切换深浅色（跟随系统 / 浅色 / 深色）">◐</button>
@@ -46,6 +52,18 @@ layout: false
  </div>
 </header>
 <div class="notice" id="notice"><span>草稿自动保存在此浏览器。用“导出”下载备份，或通过左栏登录云端同步。</span><button id="notice-close" class="icon-button" aria-label="关闭提示" title="关闭提示">×</button></div>
+<main id="desk" hidden>
+ <aside><nav id="filters"></nav><div id="desk-account"></div></aside>
+ <section>
+  <div id="recent"></div>
+  <div class="desk-head"><h1 id="collection"></h1>
+   <label><i data-lucide="search"></i><input id="find-doc" type="search" placeholder="搜索笔记" aria-label="搜索笔记"></label>
+   <select id="order" aria-label="排序"><option value="time">最近更新</option><option value="custom">手动排序</option><option value="title">按标题</option></select>
+   <button id="density" aria-label="切换列表密度"></button>
+  </div>
+  <div id="shelf"></div>
+ </section>
+</main>
 <div class="workspace">
  <aside class="sidebar">
   <button id="close-sidebar" class="icon-button sidebar-close" aria-label="收起文章栏" title="收起文章栏">×</button>
@@ -72,9 +90,10 @@ layout: false
   </div>
  </aside>
  <main class="canvas">
-  <div class="document-tab" aria-label="当前文档"><span class="document-symbol" aria-hidden="true">▤</span><span id="document-tab-title">未命名</span><span class="document-format">Markdown</span></div>
+  <span id="document-tab-title" hidden></span>
+  <div class="document-tab"><nav id="tabs" aria-label="已打开的笔记"></nav><div id="doc-tools"></div></div>
   <article class="paper" id="paper">
-   <input id="title" aria-label="文章标题" placeholder="无标题文章" autocomplete="off" spellcheck="false">
+   <textarea rows="1" id="title" aria-label="文章标题" placeholder="无标题文章" autocomplete="off" spellcheck="false"></textarea>
    <div class="props" id="props">
     <div class="props-main">
      <span class="tag-input" data-field="categories"><span class="tag-icon" aria-hidden="true">▤</span><span class="chips" id="category-chips"></span><input id="categories" type="text" placeholder="分类" aria-label="分类" autocomplete="off"></span>
@@ -89,7 +108,7 @@ layout: false
     <button id="props-toggle" class="props-toggle" aria-expanded="false" title="更多文章属性">更多属性</button>
    </div>
    <div class="editor-actions"><button id="insert" class="ghost" type="button" title="插入标题、表格、公式或图片">＋ 插入</button></div>
-   <div class="editor-slot"><div id="editor"></div><span id="body-placeholder" class="body-placeholder" aria-hidden="true" hidden>从这里开始写…</span></div>
+   <div class="editor-slot"><div id="editor"></div><textarea id="source-body" aria-label="Markdown 源码" spellcheck="false" hidden></textarea><span id="body-placeholder" class="body-placeholder" aria-hidden="true" hidden>从这里开始写…</span></div>
    <div class="empty-hint" id="empty-hint" hidden><kbd>/</kbd> 插入标题、表格、图片 · <kbd>?</kbd> 查看快捷键</div>
    <footer class="doc-footer">
     <span id="doc-stats">0 字</span>
@@ -114,5 +133,8 @@ layout: false
 </nav>
 <div id="drop-hint" class="drop-hint" hidden><span>松手插入图片或 Markdown 文件</span></div>
 <input id="file" type="file" accept=".md,.markdown,.txt" hidden>
+<script src="/vendor/field.js"></script>
+<script src="/studio/desk.js"></script>
+<script src="/studio/blocks.js"></script>
 <script src="/studio/frontmatter.js"></script><script src="/studio/commands.js"></script><script src="/studio/toolbar.js"></script><script src="/studio/editing.js"></script><script id="vditorIconScript" src="/vendor/vditor/dist/js/icons/ant.js"></script><script src="/vendor/vditor/dist/index.min.js"></script><script src="/studio/table-tools.js"></script><script src="/studio/document-tree.js"></script><script src="/studio/studio.js"></script>
 </body></html>

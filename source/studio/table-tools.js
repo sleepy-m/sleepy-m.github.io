@@ -188,6 +188,27 @@
   const position=document.createElement('span');position.className='table-context-position';position.setAttribute('aria-live','polite');
   const image=makeButton('插入图片','在当前单元格插入图片',()=>onImage?.());
   toolbar.append(image,copyRange,copyRow,copyColumn,addRow,addCol,deleteRow,deleteCol,position);
+  const menu=document.createElement('div');menu.className='cell-menu';menu.hidden=true;
+  document.body.append(menu);
+  const clear=makeButton('清空选区','清空所选单元格',()=>{
+   const b=selectionBounds();
+   writeTable(current.index,data=>{
+    for(let i=b.r0;i<=b.r1;i++)data.rows[i].fill('',b.c0,b.c1+1);
+   },{row:b.r0,col:b.c0});
+  });
+  for(const action of [image,copyRange,clear,addRow,addCol,deleteRow,deleteCol]){
+   menu.append(makeButton(action.textContent,action.title,()=>{menu.hidden=true;action.click();}));
+  }
+  root.addEventListener('contextmenu',event=>{
+   const hit=cellAt(event.target);if(!hit||isBusy()||event.shiftKey)return;
+   event.preventDefault();focusCell(hit.table,hit.row,hit.col);choose(hit);paintSelection(hit.table);
+   menu.hidden=false;
+   menu.style.left=Math.min(event.clientX,innerWidth-menu.offsetWidth-8)+'px';
+   menu.style.top=Math.max(4,Math.min(event.clientY,innerHeight-menu.offsetHeight-8))+'px';
+  });
+  document.addEventListener('pointerdown',e=>{if(!menu.contains(e.target))menu.hidden=true;});
+  document.addEventListener('keydown',e=>{if(e.key==='Escape')menu.hidden=true;});
+  window.addEventListener('scroll',()=>{menu.hidden=true;},{passive:true});
 
   function applyWidths(table,widths){
    table.style.tableLayout='fixed';table.style.width=(widths.reduce((a,b)=>a+b,0)+2)+'px';table.style.maxWidth='none';

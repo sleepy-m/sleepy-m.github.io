@@ -1,0 +1,7 @@
+<section class="listing"><div class="line"><h2><%= heading %></h2>
+<% if(filterable){ %><div id="filters"><button aria-pressed="true">全部</button><% for(const t of new Set(items.flatMap(d=>d.topics))){ %><button aria-pressed="false"><%= t %></button><% } %></div><% } %></div>
+<% for(const d of items){ %>
+<a class="note" href="/<%= d.path %>" data-topics="<%= JSON.stringify(d.topics) %>">
+<time><%= d.date.slice(5).replace('-','.') %></time><div><strong><%= d.title %></strong><p><%= d.desc.slice(0,68) %><%= d.desc.length>68?'…':'' %></p></div>
+<small><%= d.topics[0]||'笔记' %></small><i data-lucide="arrow-up-right"></i></a>
+<% } %></section>
