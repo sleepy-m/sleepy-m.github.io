@@ -14,15 +14,26 @@ layout: false
 <link rel="stylesheet" href="/vendor/katex/katex.min.css">
 <link rel="stylesheet" href="/studio/reading.css">
 <link rel="stylesheet" href="/studio/field.css">
+<link rel="stylesheet" href="/studio/access.css">
 </head>
-<body data-theme="paper">
+<body data-theme="paper" class="locked">
+<main id="access">
+ <a class="wordmark" href="https://sleepy-m.github.io/">Sleepy<span class="brand-dot">.</span></a>
+ <h1>私人写作室</h1>
+ <p id="auth-status" role="status">正在验证登录状态…</p>
+ <button class="primary" id="sign-in" hidden>使用 GitHub 登录</button>
+ <label id="trusted" hidden><input type="checkbox" id="remember" checked>在此设备保持登录 30 天</label>
+ <button id="retry-auth" hidden>重新连接</button>
+ <a class="return-home" href="https://sleepy-m.github.io/">返回公开笔记</a>
+</main>
+<template id="private-room">
 <header class="app-header">
  <div class="brand">
   <button id="toggle-sidebar" class="icon-button" aria-label="收起文章栏" aria-expanded="true" title="显示或隐藏文章栏">☰</button>
   <a href="/" class="wordmark" title="公开笔记">Sleepy<span class="brand-dot">.</span></a>
   <a class="public-link" href="/">公开笔记</a><strong class="room-name">写作室</strong>
   <button id="quick" title="快速切换 (Ctrl+P)" aria-label="快速切换"><i data-lucide="search"></i></button>
-  <small id="account" class="account">本机草稿</small>
+  <small id="account" class="account"></small>
  </div>
  <div class="crumb" id="crumb"><span class="crumb-root">我的文档</span><span class="crumb-separator" aria-hidden="true">/</span><span id="crumb-title">未命名</span></div>
  <div class="header-actions">
@@ -36,6 +47,8 @@ layout: false
   <div class="menu-wrap">
    <button id="more" class="ghost icon-button" aria-haspopup="true" aria-expanded="false" aria-label="更多操作" title="更多操作">⋯</button>
    <div id="more-menu" class="menu" role="menu" hidden>
+    <button role="menuitem" id="devices" hidden>登录设备</button>
+    <button role="menuitem" id="legacy">导入旧浏览器草稿</button>
     <button role="menuitem" id="import">导入 Markdown 文件…</button>
     <button role="menuitem" id="export">下载 .md（含文章属性）</button>
     <button role="menuitem" id="export-body">只下载正文</button>
@@ -50,7 +63,7 @@ layout: false
   </div>
  </div>
 </header>
-<div class="notice" id="notice"><span>草稿自动保存在此浏览器。用“导出”下载备份，或通过左栏登录云端同步。</span><button id="notice-close" class="icon-button" aria-label="关闭提示" title="关闭提示">×</button></div>
+<div class="notice" id="notice"><span>私人草稿，发布后才会公开。</span><button id="notice-close" class="icon-button" aria-label="关闭提示" title="关闭提示">×</button></div>
 <div class="workspace">
  <aside class="sidebar">
   <button id="close-sidebar" class="icon-button sidebar-close" aria-label="收起文章栏" title="收起文章栏">×</button>
@@ -74,7 +87,7 @@ layout: false
   <div id="tree-undo" hidden><span role="status"></span><button title="撤销移动"><i data-lucide="undo-2"></i>撤销</button><button title="关闭" aria-label="关闭"><i data-lucide="x"></i></button></div>
   <nav id="toolbox" aria-label="笔记工具"></nav>
   <div class="aside-foot">
-   <a class="cloud-link" id="login" href="https://sleepym-blog-studio.2036681827.workers.dev/studio/">登录云端同步 ↗</a>
+
    <button id="logout" hidden class="text-button">退出登录</button>
    <a class="cloud-link" id="other-writers" href="/admin/">其他写作方式 ↗</a>
   </div>
@@ -128,4 +141,6 @@ layout: false
 <script src="/studio/library.js"></script><script src="/studio/desk.js"></script>
 <script src="/studio/blocks.js"></script>
 <script src="/studio/frontmatter.js"></script><script src="/studio/commands.js"></script><script src="/studio/toolbar.js"></script><script src="/studio/editing.js"></script><script id="vditorIconScript" src="/vendor/vditor/dist/js/icons/ant.js"></script><script src="/vendor/vditor/dist/index.min.js"></script><script src="/studio/table-tools.js"></script><script src="/studio/document-tree.js"></script><script src="/studio/studio.js"></script>
+</template>
+<script src="/studio/access.js"></script>
 </body></html>

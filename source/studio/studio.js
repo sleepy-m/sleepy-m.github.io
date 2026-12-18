@@ -3,6 +3,8 @@
 (() => {
   const $ = id => document.getElementById(id);
   const cloudHost = location.hostname === 'sleepym-blog-studio.2036681827.workers.dev';
+  const access=window.StudioAccess;
+  if (!cloudHost || !access?.account || access.locked) return;
   const FrontMatter = window.StudioFrontMatter;
   const Commands = window.StudioCommands;
   const Tree = window.StudioDocumentTree;
@@ -114,7 +116,7 @@
     draft.date = /^\d{4}-\d{2}-\d{2}$/.test(draft.date || '') ? draft.date : today();
     draft.categories = Array.isArray(draft.categories) ? draft.categories.map(String) : [];
     draft.tags = Array.isArray(draft.tags) ? draft.tags.map(String) : [];
-    draft.published = draft.published !== false;
+    draft.published = draft.published ?? Boolean(draft.path);
     draft.entries = Array.isArray(draft.entries) ? draft.entries : [];
     draft.revision = Number.isSafeInteger(draft.revision) ? draft.revision : 0;
     return draft;
@@ -599,7 +601,7 @@
     scheduleCloud();
   }
 
-  function createDraft({title = '', body = '', date = '', categories = [], tags = [], published = true, entries = [], silent = false} = {}) {
+  function createDraft({title = '', body = '', date = '', categories = [], tags = [], published = false, entries = [], silent = false} = {}) {
     if (!ready || busy) return null;
     leaveDraft();
     const draft = normalizeDraft({
@@ -620,6 +622,7 @@
 
   // ------------------------------------------------------------------ cloud API
   async function api(path, method = 'GET', data) {
+    if (access.locked) throw Error('请重新登录。');
     const response = await fetch(path, {
       method,
       credentials: 'same-origin',
@@ -628,6 +631,7 @@
     });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) {
+      if (response.status===401 || (response.status===403 && path==='/api/me')) access.lock('登录已过期，未同步内容保留在此设备。');
       const error = Error(result.error || '请求失败（' + response.status + '）');
       error.status = response.status;
       throw error;
@@ -721,17 +725,15 @@
     if (!cloudHost) return;
     const versionAtStart = editVersion;
     const activeAtStart = active;
-    $('login').textContent = '登录云端同步';
-    $('login').href = '/auth/login';
     cloudLoading = true;
     try {
-      const account = await api('/api/me');
+      const account = access.account;
+      me=account;
+      $('account').textContent = me.login;
+      $('devices').hidden=!me.devices;
+      $('logout').hidden=false;
       const remote = await api('/api/drafts');
       flushEdit();
-      me = account;
-      $('account').textContent = me.login;
-      $('login').hidden = true;
-      $('logout').hidden = false;
       updateDocumentActions();
       $('posts-section').hidden = false;
       $('notice').hidden = true;
@@ -757,15 +759,14 @@
       loadPosts().catch(() => {});
     } catch (error) {
       if (error.status === 401) {
-        desk?.login();
-        if (!storageFailed) status('未登录，草稿只保存在这台浏览器。');
+        if (!storageFailed) status('登录已过期，请重新登录。');
       } else {
         toast('云端连接未完成：' + error.message);
         if (!storageFailed) status(error.message);
       }
     } finally {
       cloudLoading = false;
-      if (me) desk?.syncStars();
+      if (me?.devices) desk?.syncStars();
       if (me) for (const draft of drafts) {
         if (draft.unsynced && !draft.conflict) cloudSave(draft).catch(() => {});
       }
@@ -854,6 +855,63 @@
       controls(false);
     }
   }
+  async function showDevices(){
+    const list=document.createElement('div');
+    list.className='session-list';
+    const box=dialog('登录设备',list);
+    list.textContent='正在获取设备…';
+    try{
+      const devices=await api('/api/devices');
+      list.textContent=devices.length?'':'下次登录后可管理设备';
+      for(const device of devices){
+        const line=document.createElement('p');
+        line.textContent=device.label+' · '+new Date(device.created*1000).toLocaleString('zh-CN');
+        const end=document.createElement('button');
+        end.disabled=!!device.current;
+        end.textContent=device.current?'本机':'远程退出';
+        end.onclick=async()=>{
+          end.disabled=true;
+          try{await api('/api/devices/revoke','POST',{handle:device.handle});line.remove();}
+          catch(e){end.disabled=false;box.close();toast(e.message);}
+        };
+        line.append(end);list.append(line);
+      }
+    }catch(e){list.textContent=e.message;}
+  }
+  let migration;
+  function importLegacy(){
+    const pages='https://sleepy-m.github.io';
+    migration?.abort();
+    migration=new AbortController();
+    const popup=window.open(pages+'/studio/?transfer=1','_blank','popup,width=510,height=600');
+    if(!popup)return toast('请允许打开旧草稿确认窗口。');
+    window.addEventListener('message',async event=>{
+      if(event.source!==popup || event.origin!==pages || !me || access.locked)return;
+      if(event.data==='legacy-ready'){popup.postMessage('request-drafts',pages);return;}
+      if(event.data?.type!=='legacy-drafts'||!Array.isArray(event.data.drafts))return;
+      migration.abort();
+      if(busy||cloudLoading)return toast('请在同步完成后重新导入。');
+      flushEdit();
+      const batch=[];
+      for(const raw of event.data.drafts){
+        if(!raw||typeof raw.body!=='string'||!/^[0-9a-f-]{36}$/.test(raw.id))continue;
+        if(drafts.some(d=>d.id===raw.id)||batch.some(d=>d.id===raw.id))continue;
+        batch.push(normalizeDraft({id:raw.id,title:raw.title,body:raw.body,date:raw.date,
+          tags:raw.tags,categories:raw.categories,entries:raw.entries,published:false,
+          unsynced:true,updated:new Date().toISOString()}));
+      }
+      if(!batch.length)return toast('没有需要导入的新草稿。');
+      drafts.push(...batch);
+      if(!persist()){drafts=drafts.filter(d=>!batch.includes(d));return toast('空间不足，原草稿已保留。');}
+      renderList();
+      let synced=0;
+      for(const d of batch){
+        try{await cloudSave(d);if(!d.unsynced)synced++;}
+        catch{ /* Keep the unsynced draft for recovery. */ }
+      }
+      toast('已导入 '+batch.length+' 份，云端已保存 '+synced+' 份。原件保留。',6000);
+    },{signal:migration.signal});
+  }
   async function logout() {
     if (busy || uploads) return;
     commitTagInputs();
@@ -866,12 +924,13 @@
       }
       if (drafts.some(draft => draft.unsynced)) throw Error('仍有草稿待同步，请先核对或下载备份。');
       await api('/api/logout', 'POST', {});
+      try {localStorage.setItem('sleepy-logout',crypto.randomUUID());} catch { /* Cookie already cleared */ }
       await desk?.forget(drafts.filter(d=>d.cloud));
       try {
         const latest = JSON.parse(localStorage.getItem(DRAFT_KEY) || '[]');
         const kept = latest.filter(draft => !draft.cloud || draft.unsynced || storedDrafts.get(draft.id) !== JSON.stringify(draft));
         localStorage.setItem(DRAFT_KEY, JSON.stringify(kept));
-      } finally { location.reload(); }
+      } finally { ready=false; location.replace('/studio/'); }
     } catch (error) {
       status('退出未完成：' + error.message);
       toast('退出未完成：' + error.message);
@@ -1961,6 +2020,8 @@
     $('publish').onclick = publish;
     $('recover').onclick = recover;
     $('logout').onclick = logout;
+    $('devices').onclick = showDevices;
+    $('legacy').onclick = importLegacy;
     $('refresh-posts').onclick = () => loadPosts().catch(error => toast(error.message));
     $('mobile-menu').onclick = () => openSidebar();
     const openInsertMenu = () => {
@@ -2008,10 +2069,22 @@
       if (!ready) return;
       flushEdit();
       flushPersist();
-      if (storageFailed || localConflicts.size || (me && active?.unsynced) || bodyComposing) {
+      if (storageFailed || localConflicts.size || (!access.locked && me && active?.unsynced) || bodyComposing) {
         event.preventDefault();
         event.returnValue = '';
       }
+    });
+    window.addEventListener('studio-lock',()=>{
+      clearTimeout(syncTimer);
+      if(ready){flushEdit();flushPersist();}
+      me=null;
+      busy=true;
+    });
+    window.addEventListener('online',()=>{
+      if(!ready||access.locked||cloudLoading)return;
+      flushEdit();
+      if(!me || $('posts-section').hidden)connect();
+      else for(const draft of drafts)if(draft.unsynced&&!draft.conflict)cloudSave(draft).catch(()=>{});
     });
     window.addEventListener('storage', event => {
       if (event.key !== DRAFT_KEY || !active || !event.newValue) return;

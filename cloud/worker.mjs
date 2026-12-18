@@ -21,12 +21,14 @@ async function seal(text,env){const iv=crypto.getRandomValues(new Uint8Array(12)
 async function unseal(text,env){const [iv,data]=text.split('.');return dec.decode(await crypto.subtle.decrypt({name:'AES-GCM',iv:unb64(iv)},await aesKey(env),unb64(data)));}
 async function digest(text){return b64(new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(text))));}
 const schema=[
+ 'CREATE TABLE IF NOT EXISTS devices (sid TEXT PRIMARY KEY, handle TEXT NOT NULL UNIQUE, label TEXT NOT NULL, created INTEGER NOT NULL, lease TEXT, lease_until INTEGER DEFAULT 0 NOT NULL)',
  'CREATE TABLE IF NOT EXISTS stars (id TEXT PRIMARY KEY)',
  'CREATE TABLE IF NOT EXISTS versions (id TEXT, revision INTEGER, payload TEXT NOT NULL, updated TEXT NOT NULL, PRIMARY KEY(id, revision))',
  'CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, token TEXT NOT NULL, csrf TEXT NOT NULL, expires INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS oauth (id TEXT PRIMARY KEY, browser TEXT NOT NULL, verifier TEXT NOT NULL, expires INTEGER NOT NULL)',
  'CREATE TABLE IF NOT EXISTS drafts (id TEXT PRIMARY KEY, payload TEXT NOT NULL, revision INTEGER NOT NULL, updated TEXT NOT NULL, locked INTEGER NOT NULL DEFAULT 0, lock_expires INTEGER NOT NULL DEFAULT 0, lock_id TEXT NOT NULL DEFAULT \'\')'
 ];
+schema.push('CREATE TRIGGER IF NOT EXISTS remove_device AFTER DELETE ON sessions BEGIN DELETE FROM devices WHERE sid=OLD.id; END');
 schema.push(`CREATE TRIGGER IF NOT EXISTS save_previous_draft AFTER UPDATE OF revision ON drafts
  WHEN NEW.revision>OLD.revision AND OLD.payload<>NEW.payload
  BEGIN
@@ -36,7 +38,65 @@ schema.push(`CREATE TRIGGER IF NOT EXISTS save_previous_draft AFTER UPDATE OF re
  END`);
 async function setup(env){await env.DB.batch(schema.map(s=>env.DB.prepare(s)));}
 async function gh(token,path,method='GET',body){const r=await fetch('https://api.github.com'+path,{method,headers:{'Authorization':'Bearer '+token,'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2026-03-10','User-Agent':'sleepym-blog-studio','Content-Type':'application/json'},body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok){if(r.status===401)fail(401,'GitHub 登录已过期，请重新登录。');if(r.status===409||r.status===422)fail(409,'仓库已发生变化，请重新读取文章后核对修改。');fail(r.status===403?403:502,'GitHub 请求未完成（'+r.status+'），草稿已保留，请稍后重试。');}return r.status===204?null:r.json();}
-async function session(req,env){const id=cookies(req)[cookieName];if(!id)fail(401,'请先使用 GitHub 登录。');const row=await env.DB.prepare('SELECT * FROM sessions WHERE id=? AND expires>?').bind(id,now()).first();if(!row)fail(401,'登录已过期，请重新登录。');let token;try{token=await unseal(row.token,env);}catch{fail(401,'登录会话失效，请重新登录。');}const user=await gh(token,'/user');if(user.id!==USER_ID)fail(403,'只有博客拥有者可以访问。');return {...row,token,user};}
+const TRUST_SECONDS=30*86400;
+async function exchange(env,fields){
+ const res=await fetch('https://github.com/login/oauth/access_token',{method:'POST',
+  headers:{'Content-Type':'application/json','Accept':'application/json'},
+  body:JSON.stringify({client_id:CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,...fields}),
+  signal:AbortSignal.timeout(10000)});
+ const data=await res.json();
+ if(res.status>=500||res.status===429)fail(503,'GitHub 暂时不可用，请重试。');
+ if(!res.ok||!data.access_token)fail(401,'GitHub 授权失效，请重新登录。');
+ return data;
+}
+function credentials(data,remember){
+ return {access:data.access_token,until:data.expires_in?now()+data.expires_in:null,
+  refresh:remember?data.refresh_token:null};
+}
+async function accessToken(row,env){
+ let saved;
+ try{saved=await unseal(row.token,env);}catch{fail(401,'登录会话失效，请重新登录。');}
+ // Existing eight-hour sessions hold a single encrypted access token.
+ if(!saved.startsWith('{'))return saved;
+ const auth=JSON.parse(saved);
+ if(!auth.until || auth.until>now()+120)return auth.access;
+ if(!auth.refresh){
+  if(auth.until>now())return auth.access;
+  fail(401,'授权已过期，请重新登录。');
+ }
+ // GitHub rotates both credentials. Only the lease holder may redeem this refresh token.
+ const lease=random();
+ const locked=await env.DB.prepare('UPDATE devices SET lease=?, lease_until=? WHERE sid=? AND lease_until<=? AND EXISTS(SELECT 1 FROM sessions WHERE id=? AND token=?) RETURNING sid')
+  .bind(lease,now()+25,row.id,now(),row.id,row.token).first();
+ if(!locked){
+  for(let i=0;i<12;i++){
+   await new Promise(resolve=>setTimeout(resolve,250));
+   const updated=await env.DB.prepare('SELECT token FROM sessions WHERE id=? AND expires>?').bind(row.id,now()).first();
+   if(!updated)fail(401,'会话已结束。');
+   if(updated.token!==row.token)return JSON.parse(await unseal(updated.token,env)).access;
+  }
+  fail(503,'授权正在更新，请稍后重试。');
+ }
+ try{
+  const data=await exchange(env,{grant_type:'refresh_token',refresh_token:auth.refresh});
+  const updated=await env.DB.prepare('UPDATE sessions SET token=? WHERE id=? AND token=? AND expires>? RETURNING id')
+   .bind(await seal(JSON.stringify(credentials(data,true)),env),row.id,row.token,now()).first();
+  if(!updated)fail(401,'会话已结束。');
+  return data.access_token;
+ }finally{
+  await env.DB.prepare("UPDATE devices SET lease=NULL,lease_until=0 WHERE sid=? AND lease=?").bind(row.id,lease).run();
+ }
+}
+async function session(req,env){
+ const id=cookies(req)[cookieName];
+ if(!id)fail(401,'请先使用 GitHub 登录。');
+ const row=await env.DB.prepare('SELECT * FROM sessions WHERE id=? AND expires>?').bind(id,now()).first();
+ if(!row)fail(401,'登录已过期，请重新登录。');
+ const token=await accessToken(row,env);
+ const user=await gh(token,'/user');
+ if(user.id!==USER_ID)fail(403,'只有博客拥有者可以访问。');
+ return {...row,token,user};
+}
 function csrf(req,s){if(req.headers.get('Origin')!==ORIGIN||req.headers.get('X-CSRF-Token')!==s.csrf)fail(403,'请求来源验证失败，请刷新页面。');}
 async function readJson(req,max=6*1024*1024){if(!req.headers.get('Content-Type')?.startsWith('application/json'))fail(415,'需要 JSON 请求。');if(Number(req.headers.get('Content-Length'))>max)fail(413,'内容过大。');const reader=req.body?.getReader();if(!reader)fail(400,'请求为空。');const chunks=[];let length=0;while(true){const {done,value}=await reader.read();if(done)break;length+=value.length;if(length>max){await reader.cancel();fail(413,'内容过大。');}chunks.push(value);}const bytes=new Uint8Array(length);let offset=0;for(const c of chunks){bytes.set(c,offset);offset+=c.length;}try{return JSON.parse(dec.decode(bytes));}catch{fail(400,'JSON 格式错误。');}}
 function idCheck(id){if(!/^[0-9a-f-]{36}$/.test(id))fail(400,'无效草稿 ID。');}
@@ -72,7 +132,18 @@ async function api(req,env,url){
   const rows=await env.DB.prepare('SELECT id FROM stars').all();
   return json({stars:rows.results.map(r=>r.id)});
  }
- if(url.pathname==='/api/me'&&req.method==='GET')return json({login:s.user.login,csrf:s.csrf,expires:s.expires});
+ if(url.pathname==='/api/me'&&req.method==='GET')return json({login:s.user.login,csrf:s.csrf,expires:s.expires,devices:true});
+ if(url.pathname==='/api/devices'&&req.method==='GET'){
+  const rows=await env.DB.prepare('SELECT handle,label,created,expires,sid=? AS current FROM devices JOIN sessions ON sid=id WHERE expires>? ORDER BY created DESC').bind(s.id,now()).all();
+  return json(rows.results);
+ }
+ if(url.pathname==='/api/devices/revoke'&&req.method==='POST'){
+  const {handle}=await readJson(req,512);
+  if(typeof handle!=='string'||!handle)fail(400,'设备标识无效');
+  const removed=await env.DB.prepare('DELETE FROM sessions WHERE id<>? AND id=(SELECT sid FROM devices WHERE handle=?) RETURNING id').bind(s.id,handle).first();
+  if(!removed)fail(404,'没有可退出的设备');
+  return json({ok:true});
+ }
  if(url.pathname==='/api/logout'&&req.method==='POST'){await env.DB.prepare('DELETE FROM sessions WHERE id=?').bind(s.id).run();return new Response('{}',{headers:{'Content-Type':'application/json','Cache-Control':'no-store','Set-Cookie':cookie(cookieName,'',0)}});}
  if(url.pathname==='/api/drafts'&&req.method==='GET'){const result=await env.DB.prepare('SELECT id,payload,revision,updated,locked FROM drafts ORDER BY updated DESC LIMIT 200').all();return json(result.results.map(r=>({...JSON.parse(r.payload),revision:r.revision,updated:r.updated,publishing:!!r.locked})));}
  if(url.pathname==='/api/drafts'&&req.method==='PUT'){const data=await readJson(req);const d=validateDraft(data.draft);if(!Number.isSafeInteger(data.revision)||data.revision<0)fail(400,'缺少草稿版本。');return json(await draftSave(env,d,data.revision));}
@@ -97,12 +168,46 @@ async function api(req,env,url){
  fail(404,'接口不存在。');
 }
 async function auth(req,env,url){
- if(url.pathname==='/auth/login'){const id=random(),browser=random(),verifier=random();await env.DB.prepare('INSERT INTO oauth (id,browser,verifier,expires) VALUES (?,?,?,?)').bind(id,await digest(browser),await seal(verifier,env),now()+600).run();const target=new URL('https://github.com/login/oauth/authorize');target.search=new URLSearchParams({client_id:CLIENT_ID,redirect_uri:ORIGIN+'/auth/callback',state:id,code_challenge:(await digest(verifier)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''),code_challenge_method:'S256',login:OWNER,allow_signup:'false',scope:'offline_access'});return redirect(target.href,[cookie(oauthCookie,browser,600)]);}
- if(url.pathname==='/auth/callback'){const state=url.searchParams.get('state');const browser=cookies(req)[oauthCookie];if(!state||!browser)fail(403,'登录验证缺失，请重新开始。');const row=await env.DB.prepare('DELETE FROM oauth WHERE id=? AND expires>? AND browser=? RETURNING verifier').bind(state,now(),await digest(browser)).first();if(!row)fail(403,'登录验证过期或不匹配，请重新开始。');const code=url.searchParams.get('code');if(!code)fail(400,'GitHub 授权未完成。');const tokenResponse=await fetch('https://github.com/login/oauth/access_token',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({client_id:CLIENT_ID,client_secret:env.GITHUB_CLIENT_SECRET,redirect_uri:ORIGIN+'/auth/callback',code,code_verifier:await unseal(row.verifier,env),repository_id:String(REPO_ID)})});const tokenData=await tokenResponse.json();if(!tokenResponse.ok||!tokenData.access_token)fail(401,'GitHub 登录失败，请重新授权。');const user=await gh(tokenData.access_token,'/user');if(user.id!==USER_ID)fail(403,'这个写作后台只允许 sleepy-m 登录。');const accessible=await gh(tokenData.access_token,'/user/installations/'+INSTALL_ID+'/repositories');if(!accessible.repositories.some(r=>r.id===REPO_ID))fail(403,'应用没有博客仓库访问权限。');const id=random(),seconds=Math.min(28800,tokenData.expires_in||28800);await env.DB.prepare('INSERT INTO sessions (id,token,csrf,expires) VALUES (?,?,?,?)').bind(id,await seal(tokenData.access_token,env),random(),now()+seconds).run();return redirect(ORIGIN+'/studio/',[cookie(cookieName,id,seconds),cookie(oauthCookie,'',0)]);}
+ if(url.pathname==='/auth/login'){const remember=url.searchParams.get('remember')==='1',id=random(),browser=random(),verifier=random();await env.DB.prepare('INSERT INTO oauth (id,browser,verifier,expires) VALUES (?,?,?,?)').bind(id,await digest(browser),await seal(JSON.stringify({verifier,remember}),env),now()+600).run();const target=new URL('https://github.com/login/oauth/authorize');target.search=new URLSearchParams({client_id:CLIENT_ID,redirect_uri:ORIGIN+'/auth/callback',state:id,code_challenge:(await digest(verifier)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,''),code_challenge_method:'S256',login:OWNER,allow_signup:'false',scope:'offline_access'});return redirect(target.href,[cookie(oauthCookie,browser,600)]);}
+ if(url.pathname==='/auth/callback'){
+  const state=url.searchParams.get('state'),browser=cookies(req)[oauthCookie];
+  if(!state||!browser)fail(403,'登录验证缺失，请重新开始。');
+  const row=await env.DB.prepare('DELETE FROM oauth WHERE id=? AND expires>? AND browser=? RETURNING verifier').bind(state,now(),await digest(browser)).first();
+  if(!row)fail(403,'登录验证过期或不匹配，请重新开始。');
+  const code=url.searchParams.get('code');
+  if(!code)return redirect(ORIGIN+'/studio/?cancelled=1',[cookie(oauthCookie,'',0)]);
+  const saved=await unseal(row.verifier,env);
+  const {verifier,remember}=saved.startsWith('{')?JSON.parse(saved):{verifier:saved,remember:false};
+  const data=await exchange(env,{redirect_uri:ORIGIN+'/auth/callback',code,code_verifier:verifier,repository_id:String(REPO_ID)});
+  const user=await gh(data.access_token,'/user');
+  if(user.id!==USER_ID)fail(403,'这个写作后台只允许 sleepy-m 登录。');
+  const accessible=await gh(data.access_token,'/user/installations/'+INSTALL_ID+'/repositories');
+  if(!accessible.repositories.some(r=>r.id===REPO_ID))fail(403,'应用没有博客仓库访问权限。');
+  const auth=credentials(data,remember);
+  const seconds=remember?Math.min(TRUST_SECONDS,auth.refresh?data.refresh_token_expires_in||TRUST_SECONDS:data.expires_in||TRUST_SECONDS)
+    :Math.min(28800,data.expires_in||28800);
+  const id=random(),agent=req.headers.get('User-Agent')||'';
+  const platform=agent.match(/Android|iPhone|iPad|Windows|Macintosh|Linux/i)?.[0]||'其他设备';
+  const browserName=agent.match(/Edg|Firefox|Chrome|Safari/i)?.[0]||'浏览器';
+  await env.DB.batch([
+   env.DB.prepare('INSERT INTO sessions (id,token,csrf,expires) VALUES (?,?,?,?)')
+    .bind(id,await seal(JSON.stringify(auth),env),random(),now()+seconds),
+   env.DB.prepare('INSERT INTO devices (sid,handle,label,created) VALUES (?,?,?,?)')
+    .bind(id,random(),platform+' · '+(agent.includes('Edg/')?'Edge':browserName),now())
+  ]);
+  const sessionCookie=remember?cookie(cookieName,id,seconds):cookie(cookieName,id,0).split('; Max-Age')[0];
+  return redirect(ORIGIN+'/studio/',[cookie(oauthCookie,'',0),sessionCookie]);
+ }
  fail(404,'登录接口不存在。');
 }
-export default {async fetch(req,env,ctx){try{const url=new URL(req.url);if(url.origin!==ORIGIN)fail(403,'服务地址不匹配。');if(url.pathname==='/api/health')return json({version:'cloud-studio-1',configured:!!env.DB&&!!env.GITHUB_CLIENT_SECRET});if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/')){if(!env.DB||!env.GITHUB_CLIENT_SECRET)fail(503,'后台安全配置尚未完成，请暂时使用现有编辑后台。');await setup(env);ctx.waitUntil(env.DB.batch([env.DB.prepare('DELETE FROM oauth WHERE expires<?').bind(now()),env.DB.prepare('DELETE FROM sessions WHERE expires<?').bind(now())]));return url.pathname.startsWith('/auth/')?await auth(req,env,url):await api(req,env,url);}
+export default {async fetch(req,env,ctx){try{const url=new URL(req.url);if(url.origin!==ORIGIN)fail(403,'服务地址不匹配。');if(url.pathname==='/api/health')return json({version:'cloud-studio-2',remember:true,configured:!!env.DB&&!!env.GITHUB_CLIENT_SECRET});if(url.pathname.startsWith('/api/')||url.pathname.startsWith('/auth/')){if(!env.DB||!env.GITHUB_CLIENT_SECRET)fail(503,'后台安全配置尚未完成，请暂时使用现有编辑后台。');await setup(env);ctx.waitUntil(env.DB.batch([env.DB.prepare('DELETE FROM oauth WHERE expires<?').bind(now()),env.DB.prepare('DELETE FROM sessions WHERE expires<?').bind(now())]));return url.pathname.startsWith('/auth/')?await auth(req,env,url):await api(req,env,url);}
  if(req.method!=='GET'&&req.method!=='HEAD')fail(405,'不支持的请求。');if(url.pathname==='/')return redirect(ORIGIN+'/studio/');if(!(url.pathname.startsWith('/studio/')||url.pathname.startsWith('/vendor/')||url.pathname.startsWith('/uploads/')))fail(404,'页面不存在。');
+ // The public login shell can load before sign-in, but not the editor bootstrap.
+ if(url.pathname==='/studio/studio.js'){
+  if(!env.DB||!env.GITHUB_CLIENT_SECRET)fail(503,'登录服务尚未配置');
+  await setup(env);
+  await session(req,env);
+ }
  // workerd rejects redirect:'error'; manual mode also prevents following an unexpected external redirect.
  const upstream=await fetch(SITE+url.pathname+url.search,{method:req.method,redirect:'manual'});
  if(upstream.status>=300&&upstream.status<400)fail(502,'编辑器资源地址发生变化，请稍后重试。');

@@ -619,21 +619,12 @@ window.StudioDesk = (() => {
       row.append(fonts);wrap.append(row);
       ctx.dialog('写作排版',wrap);
     }
-    const pendingKey='sleepy-edit';
     let edit=query.get('edit');
-    function login(){
-      render();
-      if (edit && sessionStorage.getItem(pendingKey)!==edit) {
-        sessionStorage.setItem(pendingKey,edit);
-        location.assign('/auth/login');
-      }
-    }
     function posts(items){
       remote=items.map(item=>({source:item.path,title:item.name.replace(/\.md$/i,'')}));
       render();
-      const requested=edit||sessionStorage.getItem(pendingKey);
+      const requested=edit;
       if (!requested || !ctx.cloudHost) return;
-      sessionStorage.removeItem(pendingKey);
       edit=null;
       address(false);
       const found=items.find(v=>v.path===requested);
@@ -643,9 +634,7 @@ window.StudioDesk = (() => {
     function start(){
       if (ctx.cloudHost) {
         document.querySelector('.wordmark').href=site;
-        $('login').href='/auth/login';
       }
-      else $('login').href=cloud;
       icon($('toggle-sidebar'),'panel-left','文档树');
       icon($('more'),'ellipsis','更多操作');
       icon($('insert'),'plus','插入内容');
@@ -710,7 +699,7 @@ window.StudioDesk = (() => {
         catalog=library;lib.uploads=uploads;render();
       }).catch(()=>ctx.toast('公开文章列表暂不可用'));
     }
-    return {start,render,track,move,posts,login,syncStars,check:lib.check,checkpoint:history.checkpoint,forget:history.forget};
+    return {start,render,track,move,posts,syncStars,check:lib.check,checkpoint:history.checkpoint,forget:history.forget};
   }
   return {mount,tool,el};
 })();

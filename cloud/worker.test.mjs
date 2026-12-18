@@ -75,3 +75,53 @@ test('OAuth, owner check, CSRF and optimistic draft revisions',async()=>{
   const logout=await worker.fetch(new Request(origin+'/api/logout',{method:'POST',headers:{Cookie:sessionCookie,Origin:origin,'X-CSRF-Token':me.csrf}}),env,context());assert.equal(logout.status,200);assert.equal((await worker.fetch(new Request(origin+'/api/me',{headers:{Cookie:sessionCookie}}),env,context())).status,401);
  }finally{globalThis.fetch=realFetch;DB.close();}
 });
+test('trusted device sessions rotate once, keep credentials private, and support remote sign-out',async()=>{
+ const DB=database(),env={DB,GITHUB_CLIENT_SECRET:'test-secret'};
+ const initial=globalThis.fetch;
+ let rotations=0;
+ globalThis.fetch=async(url,opts)=>{
+  if(url==='https://github.com/login/oauth/access_token'){
+   const grant=JSON.parse(opts.body);
+   if(grant.grant_type==='refresh_token'){
+    assert.equal(grant.refresh_token,'test-renew');
+    rotations++;
+    return Response.json({access_token:'test-next',expires_in:28800,refresh_token:'test-rotated'});
+   }
+   return Response.json({access_token:'test-first',expires_in:60,refresh_token:'test-renew',refresh_token_expires_in:15897600});
+  }
+  if(url==='https://api.github.com/user')return Response.json({id:142882860,login:'sleepy-m'});
+  if(url.includes('/installations/'))return Response.json({repositories:[{id:1416752098}]});
+  throw Error('unexpected request');
+ };
+ const get=(path,session='')=>worker.fetch(new Request(origin+path,{headers:{Cookie:session}}),env,context());
+ async function enter(remember){
+  const login=await get('/auth/login?remember='+remember);
+  const state=new URL(login.headers.get('Location')).searchParams.get('state');
+  const callback=await get('/auth/callback?code=test&state='+state,login.headers.get('Set-Cookie').split(';')[0]);
+  return callback.headers.getSetCookie().find(v=>v.startsWith('__Host-blog-session='));
+ }
+ try{
+  assert.equal((await get('/studio/studio.js')).status,401);
+  const trusted=await enter(1),temporary=await enter(0);
+  assert.match(trusted,/Max-Age=2592000/);
+  assert.doesNotMatch(temporary,/Max-Age/);
+  const a=trusted.split(';')[0],b=temporary.split(';')[0];
+  const attempts=await Promise.all([get('/api/me',a),get('/api/me',a)]);
+  assert.deepEqual(attempts.map(r=>r.status),[200,200]);
+  assert.equal(rotations,1);
+  const me=await attempts[0].json();
+  const devices=await (await get('/api/devices',a)).json();
+  assert.equal(devices.length,2);
+  assert.equal(JSON.stringify([devices,me]).includes(a.split('=')[1]),false);
+  const row=await DB.prepare('SELECT token FROM sessions WHERE id=?').bind(a.split('=')[1]).first();
+  assert.doesNotMatch(row.token,/test-next|test-rotated/);
+  const revoke=csrf=>worker.fetch(new Request(origin+'/api/devices/revoke',{method:'POST',
+   headers:{Cookie:a,Origin:origin,'Content-Type':'application/json','X-CSRF-Token':csrf},
+   body:JSON.stringify({handle:devices.find(d=>!d.current).handle})}),env,context());
+  assert.equal((await revoke('wrong')).status,403);
+  assert.equal((await revoke(me.csrf)).status,200);
+  assert.equal((await get('/api/me',b)).status,401);
+  assert.equal((await get('/api/me',a)).status,200);
+  assert.equal((await (await get('/api/devices',a)).json()).length,1);
+ }finally{globalThis.fetch=initial;DB.close();}
+});
