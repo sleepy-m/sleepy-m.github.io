@@ -2,18 +2,19 @@
 const {kind, unique, formatImages, references} = require('../lib/notes');
 const {buildSync} = require('esbuild');
 const helpers = hexo.extend.helper;
+const date = new Intl.DateTimeFormat('sv-SE', {timeZone:hexo.config.timezone});
 const clean = html => String(html || '').replace(/<!--[\s\S]*?-->|<[^>]*>/g,' ').replace(/\s+/g,' ').trim();
 function summary(post) {
   const topics = post.categories.map(c=>c.name);
   const image = post.cover || post.index_img || post.content.match(/<img\b[^>]*\bsrc="([^"]+)"/i)?.[1];
   return {title:post.title, topics, path:post.path, source:'source/'+post.source,
-    kind:kind(post.title,topics), date:post.date.format('YYYY-MM-DD'),
+    kind:kind(post.title,topics), date:date.format(post.date.valueOf()),
     image:typeof image==='string' && /^(https:\/\/|\/(?!\/))/.test(image) ? image : '',
     desc:clean(post.description || post.excerpt || post.content).slice(0,92)};
 }
 let catalog, backlinks, articles;
 hexo.extend.generator.register('field-assets',function(locals){
-  const posts = locals.posts.sort('date',-1).toArray();
+  const posts = locals.posts.toArray().sort((a,b)=>b.date-a.date || a.path.localeCompare(b.path,'en'));
   catalog=posts.map(summary); backlinks=new Map(); articles=new Map();
   for (const [i,post] of posts.entries()) {
     catalog[i].links=[];
